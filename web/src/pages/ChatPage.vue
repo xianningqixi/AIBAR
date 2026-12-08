@@ -86,7 +86,7 @@ interface ModelTestResult {
 const modelTesting = ref<Record<string, boolean>>({})
 const modelTestResults = ref<Record<string, ModelTestResult>>({})
 
-const routeAvatar = computed(() => decodeURIComponent((route.params.avatar as string) || ''))
+const routeAvatar = computed(() => (route.params.avatar as string) || '')
 const routeChatFile = computed(() => (route.query.chat as string) || '')
 
 // 流式内容在页面层节流：否则每个 token 都会让本页与整个消息列表重渲染一次。
@@ -540,6 +540,7 @@ watch(() => route.fullPath, initChat)
       :character-name="chat.character?.name"
       :character-greeting="chat.character?.data?.first_mes"
       :media-actions="session.isAdmin"
+      :image-actions="Boolean(imageGen.sharedConfig?.enabled)"
       @edit="handleEdit"
       @delete="handleDelete"
       @regenerate="handleRegenerate"
@@ -645,7 +646,6 @@ watch(() => route.fullPath, initChat)
       <ChatSettingsDrawer :character-avatar="character?.avatar || ''" />
 
     <AppDrawer
-      v-if="session.isAdmin"
       v-model="imageDrawerOpen"
       side="right"
       title="消息配图"
@@ -665,7 +665,6 @@ watch(() => route.fullPath, initChat)
           :prompt="imagePrompt"
           context-type="chat"
           :context-id="`${chat.character?.avatar || 'chat'}:${chat.currentChatFile}:${imageMessageIndex}`"
-          :draft-profile="chat.selectedProfile"
           action-label="生成并写入消息"
           @generated="attachGeneratedImage"
         />

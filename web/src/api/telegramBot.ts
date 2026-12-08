@@ -16,6 +16,7 @@ export interface TelegramBotStatus {
     tokenPreview: string
     allowedUserIds: string[]
     stBaseUrl: string
+    publicUrl?: string
     stUserHandle: string
     stPasswordConfigured: boolean
     modelProfileId: string
@@ -44,6 +45,7 @@ export interface TelegramBotStatus {
 }
 
 export interface TelegramBotConfigInput {
+  publicUrl?: string
   token?: string
   clearToken?: boolean
   allowedUserIds?: string

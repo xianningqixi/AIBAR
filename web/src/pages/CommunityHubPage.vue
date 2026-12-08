@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useCommunityCatalogStore } from '@/stores/communityCatalog'
+import { useDiscordCardUploadStore } from '@/stores/discordCardUpload'
+import { CARD_FILE_ACCEPT } from '@/lib/cardFiles'
 import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
 import { useUiStore } from '@/stores/ui'
@@ -33,6 +35,7 @@ type HubSource = 'community' | 'discord'
 
 const source = ref<HubSource>(route.query.source === 'discord' ? 'discord' : 'community')
 const catalog = useCommunityCatalogStore()
+const cardUpload = useDiscordCardUploadStore()
 const { works, loading, loadingMore, search, type, ranking, noImage, favoritesOnly, mineOnly, hasMore, activeTag, availableTags, error: catalogError } = storeToRefs(catalog)
 const { loadWorks, loadTags } = catalog
 const moreFiltersOpen = ref(false)
@@ -65,6 +68,15 @@ const discordSource = computed<DiscordCommunitySource | null>(() => {
   if (!guildId || !channelId || !threadId || !cardId || !sourceUrl || !title) return null
   return { guildId, channelId, threadId, cardId, sourceUrl, title, authorName, tags }
 })
+
+watch(discordSource, () => cardUpload.reset())
+onBeforeUnmount(() => cardUpload.reset())
+
+function selectDiscordFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  cardUpload.selectFile(input.files?.[0] || null)
+  input.value = ''
+}
 
 const sourceOptions = [
   { value: 'community' as const, label: 'AIBAR 社区' },
@@ -442,6 +454,33 @@ onBeforeUnmount(() => {
                 <AppButton size="sm" variant="secondary" @click="router.push(`/work/${encodeURIComponent(publishedWorkId)}`)">查看公共作品</AppButton>
               </div>
               <p v-if="importError" data-testid="discord-png-import-error" class="text-sm text-danger-strong">{{ importError }}</p>
+              <div v-if="session.isAdmin" class="space-y-3 border-t border-line pt-4">
+                <label for="discord-card-file" class="block text-sm font-medium text-ink-primary">上传已下载的角色卡</label>
+                <p class="text-xs text-ink-muted">适用于溯源下载等外部托管的卡体文件，最大 64 MB。</p>
+                <input
+                  id="discord-card-file"
+                  data-testid="discord-card-file-input"
+                  type="file"
+                  :accept="CARD_FILE_ACCEPT"
+                  :disabled="cardUpload.busy || importing || batchRunning || !discordSource"
+                  class="block max-w-full text-sm"
+                  @change="selectDiscordFile"
+                >
+                <p v-if="cardUpload.file" class="text-sm text-ink-muted">{{ cardUpload.file.name }}</p>
+                <AppButton
+                  data-testid="discord-card-file-submit"
+                  :loading="cardUpload.busy"
+                  :disabled="!cardUpload.file || !discordSource || importing || batchRunning"
+                  @click="discordSource && cardUpload.publish(discordSource)"
+                >上传并发布到公共区</AppButton>
+                <p v-if="cardUpload.error" data-testid="discord-card-file-error" class="text-sm text-danger-strong" role="alert">{{ cardUpload.error }}</p>
+                <div v-if="cardUpload.workId" class="flex flex-wrap items-center gap-3">
+                  <p data-testid="discord-card-file-result" :data-work-id="cardUpload.workId" :data-publish-status="cardUpload.status" class="text-sm text-success-strong">
+                    {{ cardUpload.status === 'duplicate' ? '已关联公共区现有作品' : '角色卡已发布到公共区' }}
+                  </p>
+                  <AppButton size="sm" variant="secondary" @click="router.push(`/work/${encodeURIComponent(cardUpload.workId)}`)">查看公共作品</AppButton>
+                </div>
+              </div>
             </div>
           </AppCard>
 

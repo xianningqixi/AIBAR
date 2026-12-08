@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import type { Character } from '@/api/types'
 import { getApiErrorMessage } from '@/api/client'
 import { useUiStore } from '@/stores/ui'
+import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { analyzeCharacterRuntime, type CharacterRuntimeAnalysis } from '@/lib/characterRuntime'
 import { launchStCompatibility } from '@/lib/stCompatibility'
 
@@ -12,6 +13,7 @@ import { launchStCompatibility } from '@/lib/stCompatibility'
  */
 export function useStCompatibilityGate() {
   const ui = useUiStore()
+  const models = useModelProfilesStore()
   const dialogOpen = ref(false)
   const launching = ref(false)
   const character = ref<Character | null>(null)
@@ -46,8 +48,12 @@ export function useStCompatibilityGate() {
     if (!character.value || launching.value) return
     launching.value = true
     try {
+      await models.load()
+      const modelId = models.activeProfile.id
+      if (!modelId) throw new Error('暂无可用共享模型，请联系管理员配置模型')
       await launchStCompatibility(character.value, {
         chat: pendingChat.value || undefined,
+        modelId,
       })
     } catch (e: unknown) {
       launching.value = false
@@ -55,5 +61,13 @@ export function useStCompatibilityGate() {
     }
   }
 
-  return { dialogOpen, launching, character, analysis, reset, setGate, gate, confirmLaunch }
+  /** 详情弹窗已展示兼容说明并取得确认，直接交接，避免再次弹出相同提示。 */
+  async function launchCharacter(nextCharacter: Character) {
+    if (launching.value) return
+    character.value = nextCharacter
+    pendingChat.value = ''
+    await confirmLaunch()
+  }
+
+  return { dialogOpen, launching, character, analysis, reset, setGate, gate, confirmLaunch, launchCharacter }
 }

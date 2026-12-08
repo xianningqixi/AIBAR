@@ -81,10 +81,11 @@ async function submit() {
           </AppButton>
         </form>
 
-        <div class="mt-6 border-t border-border-subtle pt-5 text-sm text-ink-muted">
+        <div v-if="session.registrationEnabled" class="mt-6 border-t border-border-subtle pt-5 text-sm text-ink-muted">
           还没有账号？
           <button class="font-medium text-brand-300 hover:text-brand-200" @click="router.push('/register')">注册账号</button>
         </div>
+        <p v-else class="mt-6 border-t border-border-subtle pt-5 text-sm text-ink-muted">仅开放已有账号登录。</p>
       </div>
     </section>
   </main>

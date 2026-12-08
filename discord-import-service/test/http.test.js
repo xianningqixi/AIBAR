@@ -16,9 +16,71 @@ async function listen(server) {
     return `http://127.0.0.1:${address.port}`;
 }
 
+test('browser preflight preserves jobs and selections on failure and serializes explicit retries', async context => {
+    const changes = [];
+    let checks = 0;
+    let available = false;
+    let pendingCheck = null;
+    const service = {
+        dashboardSnapshot: () => ({ latestJob: { id: 'previous', status: 'delivered' }, cards: [{ id: 'saved' }] }),
+        trigger: async () => { changes.push('trigger'); return { id: 'next' }; },
+        requestImport: async () => { changes.push('request'); return { id: 'previous' }; },
+        resumeImport: async () => { changes.push('resume'); return { id: 'previous' }; },
+    };
+    const launcher = new EventEmitter();
+    launcher.assertAvailable = () => {};
+    launcher.launch = async () => { changes.push('launch'); };
+    const server = createHttpServer(service, {
+        host: '127.0.0.1', port: 4317, sources: DISCORD_SOURCES,
+    }, launcher, {
+        checkBrowser: async () => {
+            checks++;
+            if (pendingCheck) await pendingCheck;
+            if (!available) throw Object.assign(new Error('请启动专用浏览器'), { statusCode: 503 });
+        },
+    });
+    context.after(() => new Promise(resolve => server.close(resolve)));
+    const url = await listen(server);
+    const post = path => fetch(url + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const routes = ['/api/v1/dashboard/trigger', '/api/v1/dashboard/jobs/previous/import-request',
+        '/api/v1/dashboard/jobs/previous/import-resume'];
+
+    await (await fetch(url + '/health')).json();
+    const before = await (await fetch(url + '/api/v1/dashboard')).json();
+    assert.equal(checks, 0, '服务探活和任务快照不触发浏览器探测');
+    for (const route of ['/api/v1/dashboard/browser', ...routes]) {
+        const response = route.endsWith('/browser') ? await fetch(url + route) : await post(route);
+        assert.equal(response.status, 503);
+        assert.match((await response.json()).error, /启动专用浏览器/);
+    }
+    assert.deepEqual(changes, [], '断连不能覆盖上次榜单、锁定勾选或启动 Worker');
+    assert.deepEqual(await (await fetch(url + '/api/v1/dashboard')).json(), before);
+
+    available = true;
+    assert.deepEqual(await (await fetch(url + '/api/v1/dashboard/browser')).json(), { ok: true });
+    assert.deepEqual(changes, [], '检查浏览器只读，不重试任务');
+    let release;
+    pendingCheck = new Promise(resolve => { release = resolve; });
+    const first = post(routes[0]);
+    while (checks < 6) await new Promise(resolve => setImmediate(resolve));
+    const concurrent = await post(routes[0]);
+    assert.equal(concurrent.status, 409, '预检期间重复点击不能同时建单');
+    await concurrent.json();
+    release();
+    assert.equal((await first).status, 201);
+    assert.deepEqual(changes, ['trigger', 'launch']);
+    pendingCheck = null;
+    for (const route of routes.slice(1)) assert.equal((await post(route)).status, 200);
+    assert.deepEqual(changes, ['trigger', 'launch', 'request', 'launch', 'resume', 'launch']);
+});
+
 test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async (context) => {
     let triggerCount = 0;
     const launches = [];
+    const resumeRequests = [];
+    let consentSaved = false;
     const service = {
         listJobs: () => [],
         latestJob: () => null,
@@ -37,14 +99,22 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
         reportWorker: value => ({ online: true, observedAt: '2026-08-06T02:00:00.000Z', ...value }),
         updateWorkflow: async (id, value) => ({ id, ...value }),
         requestImport: async (id, value) => ({ id, ...value }),
-        resumeImport: id => ({ id, resumed: true }),
+        resumeImport: async (id, value) => {
+            resumeRequests.push(value);
+            await new Promise(resolve => setImmediate(resolve));
+            consentSaved = value.provenanceConsent === true;
+            return { id, resumed: true };
+        },
         updateImportItem: async (id, value) => ({ id, ...value }),
+        updateImportItems: async (id, value) => ({ id, ...value }),
+        verifyImportItem: async (id, value) => ({ id, ...value }),
     };
     const token = 'test-token-0123456789abcdef0123456789abcdef';
     const workerLauncher = new EventEmitter();
     workerLauncher.assertAvailable = () => {};
     workerLauncher.status = () => ({ busy: false, jobId: '', phase: '' });
     workerLauncher.launch = async (jobId, phase) => {
+        if (resumeRequests.at(-1)?.provenanceConsent) assert.equal(consentSaved, true, '必须先保存授权才启动 Worker');
         launches.push({ jobId, phase });
     };
     const server = createHttpServer(service, {
@@ -56,7 +126,7 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
         timezone: 'Asia/Shanghai',
         aibarUrl: 'https://example.com/aibar/',
         token,
-    }, workerLauncher);
+    }, workerLauncher, { checkBrowser: async () => {} });
     context.after(() => new Promise((resolve, reject) => {
         server.close(error => error ? reject(error) : resolve());
     }));
@@ -126,6 +196,16 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
     assert.deepEqual(await importResume.json(), { id: 'manual-20260806020000000', resumed: true });
     assert.deepEqual(launches.at(-1), { jobId: 'manual-20260806020000000', phase: 'import' });
     assert.equal(launches.length, 3);
+    assert.deepEqual(resumeRequests, [{}]);
+
+    const consentResume = await fetch(`${baseUrl}/api/v1/dashboard/jobs/manual-20260806020000000/import-resume`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provenanceConsent: true }),
+    });
+    assert.equal(consentResume.status, 200);
+    await consentResume.json();
+    assert.deepEqual(resumeRequests.at(-1), { provenanceConsent: true });
+    assert.equal(launches.length, 4);
 
     const unauthorized = await fetch(`${baseUrl}/api/v1/jobs`);
     assert.equal(unauthorized.status, 401);
@@ -142,7 +222,7 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
     assert.equal(heartbeat.status, 200);
     assert.equal((await heartbeat.json()).online, true);
     assert.equal(triggerCount, 1);
-    assert.equal(launches.length, 3);
+    assert.equal(launches.length, 4);
 
     const workflow = await fetch(`${baseUrl}/api/v1/jobs/manual-20260806020000000/workflow`, {
         method: 'POST',
@@ -168,6 +248,46 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
         state: 'imported',
         message: '完成',
     });
+
+    const importItems = await fetch(`${baseUrl}/api/v1/jobs/manual-20260806020000000/import-items`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [{ cardId: '1478612237869519902', state: 'imported', message: '已确认' }] }),
+    });
+    assert.equal(importItems.status, 200);
+    assert.deepEqual(await importItems.json(), {
+        id: 'manual-20260806020000000',
+        items: [{ cardId: '1478612237869519902', state: 'imported', message: '已确认' }],
+    });
+
+    const verificationUrl = `${baseUrl}/api/v1/jobs/manual-20260806020000000/verify-item`;
+    const unauthorizedVerification = await fetch(verificationUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(unauthorizedVerification.status, 401);
+    const verification = await fetch(verificationUrl, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardId: '1478612237869519902', state: 'testing' }),
+    });
+    assert.equal(verification.status, 200);
+    assert.equal((await verification.json()).state, 'testing');
+    assert.equal(launches.length, 4, '写入试玩结果不会启动额外 Worker');
+
+    service.updateImportItems = async () => { throw new Error('Invalid import items'); };
+    const invalidItems = await fetch(`${baseUrl}/api/v1/jobs/manual-20260806020000000/import-items`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [] }),
+    });
+    assert.equal(invalidItems.status, 400);
+    assert.equal((await invalidItems.json()).error, 'Invalid import items');
+    service.updateWorkflow = async () => { throw Object.assign(new Error('Job not found'), { statusCode: 404 }); };
+    const missingJob = await fetch(`${baseUrl}/api/v1/jobs/missing/workflow`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'importing' }),
+    });
+    assert.equal(missingJob.status, 404);
+    assert.equal((await missingJob.json()).error, 'Job not found');
+    assert.equal((await fetch(`${baseUrl}/health`)).status, 200, '校验失败后服务仍可用');
 
     const rejected = await fetch(`${baseUrl}/api/v1/dashboard/trigger`, {
         method: 'POST',

@@ -77,7 +77,7 @@ async function loadData() {
       models.loadSecrets(),
     ])
     story.value = await getStory(storyId.value)
-    character.value = chars.findCharacter(story.value.characterAvatar) || null
+    character.value = await chars.ensureFullCharacter(story.value.characterAvatar)
     startModIds.value = [...(story.value.modIds || [])]
     await worldInfoStore.load().catch(() => undefined)
     testModel.profileId = story.value.modelProfileId || models.activeProfileId

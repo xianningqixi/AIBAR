@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/runtimeConfig.js && node --check src/runtimeLifecycle.js && node --check src/runtimeState.js && node --check src/stClient.js && node --check src/updatePipeline.js && node --test",
+    "check": "node --check src/index.js && node --check src/runtimeConfig.js && node --check src/runtimeLifecycle.js && node --check src/runtimeState.js && node --check src/stClient.js && node --check src/updatePipeline.js && node --check src/cardPresentation.js && node --check src/chatStorage.js && node --check src/replyRegeneration.js && node --check ../shared/characterRuntime.mjs && node --test",
     "test": "node --test"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "html-to-text": "^9.0.5"
   }
 }

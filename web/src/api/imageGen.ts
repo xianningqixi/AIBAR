@@ -1,4 +1,4 @@
-import { ApiError, apiPost } from './client'
+import { ApiError, apiGet, apiPost } from './client'
 import type { ImageAsset, ImageGenProvider, ImageGenSettings } from './types'
 import { softenImagePromptForProvider } from '@/lib/imagePromptSafety'
 
@@ -32,6 +32,12 @@ export interface ImageGenerateResult {
 }
 
 export const IMAGE_PROVIDERS: ImageProviderMeta[] = [
+  {
+    id: 'shared',
+    label: '共享生图',
+    description: '使用管理员提供的生图模型，无需填写密钥。',
+    defaultModel: '',
+  },
   {
     id: 'auto',
     label: 'Stable Diffusion WebUI',
@@ -76,6 +82,17 @@ export const IMAGE_PROVIDERS: ImageProviderMeta[] = [
     endpoint: '/api/sd/pollinations/generate',
   },
 ]
+
+export interface SharedImageConfig {
+  enabled: boolean
+  model: string
+  sizes: string[]
+  defaultSize: string
+}
+
+export function getSharedImageConfig(): Promise<SharedImageConfig> {
+  return apiGet('/api/aibar/images/config')
+}
 
 export const DEFAULT_IMAGE_SETTINGS: ImageGenSettings = {
   provider: 'auto',
@@ -184,6 +201,14 @@ export async function generateImage(settings: ImageGenSettings, request: ImageGe
   }
 
   switch (settings.provider) {
+    case 'shared': {
+      const result = await apiPost<{ image: string; format: string; model: string; width: number; height: number }>('/api/aibar/images/generate', {
+        prompt,
+        size: settings.openaiSize || '1024x1024',
+      })
+      if (!result.image) throw new Error('共享模型没有返回图片')
+      return { ...result, provider: 'shared', prompt, negativePrompt, seed }
+    }
     case 'auto': {
       const data = await apiPost<any>('/api/sd/generate', {
         url: settings.autoUrl,

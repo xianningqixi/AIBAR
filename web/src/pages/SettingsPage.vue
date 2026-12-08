@@ -51,9 +51,9 @@ function syncTabFromRoute() {
 const tabs = computed(() => [
   { key: 'presets', label: '提示词预设', group: '个人配置' },
   { key: 'personas', label: '我的身份', group: '个人配置' },
+  { key: 'image', label: '图像生成', group: '个人配置' },
   ...(session.isAdmin ? [
     { key: 'model', label: '模型连接', group: '管理员配置' },
-    { key: 'image', label: '图像生成', group: '管理员配置' },
     { key: 'tts', label: '语音 (TTS)', group: '管理员配置' },
     { key: 'telegram', label: 'Telegram Bot', group: '管理员配置' },
   ] : []),
@@ -73,7 +73,7 @@ const cards = computed(() => [
   { key: 'presets', label: '预设', count: presets.presets.length, icon: 'book' },
   { key: 'personas', label: '身份', count: personas.personas.length, icon: 'users' },
   { key: 'model', label: '模型', count: models.profiles.length, icon: 'cog', locked: !session.isAdmin },
-  { key: 'image', label: '图片', count: imageHistory.value.length, icon: 'image', locked: !session.isAdmin },
+  { key: 'image', label: '图片', count: imageHistory.value.length, icon: 'image', locked: false },
 ])
 
 function canGoToCard(card: typeof cards.value[number]) {
@@ -100,7 +100,8 @@ onMounted(async () => {
     models.loadSecrets(),
     presets.load(),
     personas.load(),
-    ...(session.isAdmin ? [tts.load(), imageGen.load()] : []),
+    imageGen.load(),
+    ...(session.isAdmin ? [tts.load()] : []),
   ])
   await loadImageHistory()
 })
@@ -120,21 +121,21 @@ watch(
 
 <template>
   <div class="min-h-[100dvh] flex flex-col bg-bg">
-    <AppPageHeader title="设置" back-to="/browse" mobile-only-back />
+    <AppPageHeader title="设置" back-to="/browse" mobile-only-back width="page" />
 
-    <div class="max-w-6xl mx-auto w-full px-5 py-6 md:px-8 lg:px-10 flex-1 animate-fade-in-up">
-      <div class="space-y-6">
+    <div class="page-shell flex-1 animate-fade-in-up">
+      <div class="space-y-4">
         <AppTabs v-model="activeTab" :tabs="tabs" />
 
         <!-- 概览计数 + 外观 -->
         <AppCard padding="sm">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="grid grid-cols-4 gap-2">
               <button
                 v-for="card in cards"
                 :key="card.key"
                 type="button"
-                class="relative rounded-lg bg-surface-sunken px-3 py-2.5 text-left transition-all"
+                class="relative flex items-center gap-2 rounded-lg bg-surface-sunken px-2.5 py-2 text-left transition-all"
                 :class="canGoToCard(card)
                   ? 'hover:bg-surface-elevated hover:ring-1 hover:ring-border cursor-pointer hover:-translate-y-0.5'
                   : 'cursor-default opacity-60'"
@@ -159,7 +160,7 @@ watch(
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                   </svg>
                 </div>
-                <p class="mt-1 text-lg font-semibold text-ink-primary tabular-nums">{{ card.count }}</p>
+                <p class="text-sm font-semibold text-ink-primary tabular-nums">{{ card.count }}</p>
               </button>
             </div>
 

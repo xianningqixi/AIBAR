@@ -18,6 +18,7 @@ const props = defineProps<{
   characterAvatar?: string
   characterName?: string
   mediaActions?: boolean
+  imageActions?: boolean
   // 生成中：所有按下标改写消息的操作都要锁住
   actionsLocked?: boolean
 }>()
@@ -318,7 +319,7 @@ function openLightbox(idx: number) {
           </button>
 
           <button
-            v-if="mediaActions"
+            v-if="mediaActions || imageActions"
             class="action-btn"
             title="生成配图"
             aria-label="生成配图"

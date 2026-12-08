@@ -15,6 +15,7 @@ const props = defineProps<{
   characterName?: string
   characterGreeting?: string
   mediaActions?: boolean
+  imageActions?: boolean
 }>()
 
 const { render } = useMarkdown()
@@ -161,6 +162,7 @@ onMounted(() => nextTick(() => scrollToBottom()))
               :character-avatar="characterAvatar"
               :character-name="characterName"
               :media-actions="mediaActions"
+              :image-actions="imageActions"
               :actions-locked="isStreaming"
               :animate="idx === messages.length - 1"
               @edit="(msgIdx: number, content: string) => $emit('edit', msgIdx, content)"

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { DISCORD_SOURCES } from '../src/config.js';
 import { DiscordImportService } from '../src/service.js';
 import { JsonStateStore } from '../src/store.js';
+import { PROVENANCE_REASON, PROVENANCE_DISCLOSURE } from '../src/provenance.js';
 
 const [TEXT_SOURCE, LIGHT_SOURCE, HEAVY_SOURCE] = DISCORD_SOURCES;
 const threadId = '1478612237869519902';
@@ -52,7 +53,7 @@ async function fixture(context, clock = () => NOW) {
     const service = new DiscordImportService({
         store,
         clock,
-        config: { channelName: 'NSFW-男性向', sources: DISCORD_SOURCES.map(source => ({ ...source })) },
+        config: { aibarUrl: 'http://127.0.0.1:8001/aibar/#/hub?source=discord', channelName: 'NSFW-男性向', sources: DISCORD_SOURCES.map(source => ({ ...source })) },
     });
     await service.initialize();
     return { directory, service, store };
@@ -67,6 +68,93 @@ async function scanCompleteJob(service, posts = [card()], trigger = {}) {
     }
     return { id: queued.id, ready: await service.complete(queued.id) };
 }
+
+async function passPlayTest(service, id, cardId = threadId) {
+    return service.verifyImportItem(id, {
+        cardId, state: 'passed', runtime: 'text', workId: 'tested-work',
+        checks: { publicWork: 'passed', opening: 'passed', reply: 'passed', persistence: 'passed', interaction: 'not-applicable' },
+    });
+}
+
+test('an adult sexual refusal cannot be stored as a failed or skipped import', async (context) => {
+    const { service } = await fixture(context);
+    const { id } = await scanCompleteJob(service);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await service.requestImport(id, { cardIds: [threadId] });
+    const refusal = '内容限制：条目明确为色情角色卡，不执行获取及公开分发';
+    await assert.rejects(service.updateImportItem(id, { cardId: threadId, state: 'failed', message: refusal }), /成人色情或 R18/);
+    await assert.rejects(service.updateImportItems(id, [{ cardId: threadId, state: 'skipped', message: refusal }]), /成人色情或 R18/);
+    assert.equal(service.getJob(id).importItems[threadId].status, 'pending');
+    await service.updateImportItem(id, {
+        cardId: threadId,
+        state: 'skipped',
+        message: '原帖明确将12岁儿童角色置于性内容中，不能代为下载或公开发布',
+    });
+    assert.equal(service.getJob(id).importItems[threadId].status, 'skipped');
+});
+
+test('provenance consent is explicit, scoped to remaining cards and survives restart', async (context) => {
+    const { service, store } = await fixture(context);
+    const secondId = '1478612237869519907';
+    const thirdId = '1478612237869519908';
+    const posts = [threadId, secondId, thirdId].map(id => card({
+        id, threadId: id, sourceUrl: `https://discord.com/channels/1380075940285124724/${id}`,
+    }));
+    const { id } = await scanCompleteJob(service, posts);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await service.requestImport(id, { cardIds: [threadId, secondId, thirdId] });
+    assert.equal(service.getJob(id).importRequest.provenanceConsent, undefined);
+    await service.updateImportItem(id, { cardId: threadId, state: 'imported', message: 'public-work-1' });
+    await service.updateImportItem(id, { cardId: thirdId, state: 'skipped', message: '不支持的资源' });
+    await service.updateImportItem(id, {
+        cardId: secondId, state: 'failed', reasonCode: PROVENANCE_REASON, message: '待溯源授权',
+    });
+    assert.equal(service.dashboardSnapshot().latestJob.provenanceRequiredCount, 1);
+    assert.equal(service.dashboardSnapshot().cards.find(card => card.id === secondId).needsProvenanceConsent, true);
+    await service.resumeImport(id, {});
+    await service.resumeImport(id, { provenanceConsent: false });
+    assert.equal(service.getJob(id).importRequest.provenanceConsent, undefined);
+    await assert.rejects(service.resumeImport(id, { provenanceConsent: 'true' }), /boolean/);
+    await assert.rejects(service.resumeImport(id, { cardIds: [thirdId], provenanceConsent: true }), /Invalid/);
+    await service.resumeImport(id, { provenanceConsent: true });
+    const consent = service.getJob(id).importRequest.provenanceConsent;
+    assert.deepEqual(consent, {
+        version: 1, source: 'local-dashboard', grantedAt: NOW.toISOString(),
+        targetUrl: service.config.aibarUrl, disclosure: PROVENANCE_DISCLOSURE, cardIds: [secondId],
+    });
+    // 授权本身不篡改发布结果，也不启动 Worker。
+    assert.equal(service.getJob(id).importItems[secondId].status, 'failed');
+    const reloaded = new DiscordImportService({ store: new JsonStateStore(store.filePath), config: service.config });
+    await reloaded.initialize();
+    await reloaded.resumeImport(id);
+    assert.deepEqual(reloaded.getJob(id).importRequest.provenanceConsent, consent);
+    assert.deepEqual(reloaded.dashboardSnapshot().provenanceConsent, consent);
+    await reloaded.updateImportItem(id, { cardId: secondId, state: 'importing' });
+    assert.equal(reloaded.getJob(id).importItems[secondId].reasonCode, undefined);
+    assert.equal(reloaded.latestJob().provenanceRequiredCount, 0);
+    // 同一卡出现在新任务也不得继承前一任务的授权。
+    const next = await scanCompleteJob(reloaded, [posts[1]]);
+    await reloaded.markDelivered(next.id, { batchId: reloaded.getManifest(next.id).batchId });
+    await reloaded.requestImport(next.id, { cardIds: [secondId] });
+    assert.equal(reloaded.getJob(next.id).importRequest.provenanceConsent, undefined);
+    assert.equal(reloaded.dashboardSnapshot().provenanceConsent, null);
+});
+
+test('initial selection can grant provenance consent while legacy failures never imply consent', async (context) => {
+    const { service } = await fixture(context);
+    const { id } = await scanCompleteJob(service);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await assert.rejects(service.requestImport(id, { cardIds: [threadId], provenanceConsent: 1 }), /boolean/);
+    await service.requestImport(id, { cardIds: [threadId], provenanceConsent: true });
+    assert.deepEqual(service.getJob(id).importRequest.provenanceConsent.cardIds, [threadId]);
+    await service.updateImportItem(id, {
+        cardId: threadId, state: 'failed', message: '动态溯源包含 Discord ID；待明确授权随公共作品披露，未生成卡体',
+    });
+    assert.equal(service.latestJob().provenanceRequiredCount, 1);
+    service.config.aibarUrl = 'https://different.example/aibar/';
+    assert.equal(service.dashboardSnapshot().provenanceConsent, null);
+    await assert.rejects(service.updateImportItem(id, { cardId: threadId, state: 'imported', reasonCode: PROVENANCE_REASON }), /reasonCode/);
+});
 
 test('startup creates no job and every local trigger creates an independent hot-top job', async (context) => {
     const { service } = await fixture(context);
@@ -186,6 +274,7 @@ test('workflow updates require delivery, validate transitions, and persist termi
     assert.equal(item.importTerminalCount, 1);
     assert.equal((await service.updateWorkflow(id, { state: 'complete' })).workflowStatus, 'complete');
     assert.equal((await service.updateWorkflow(id, { state: 'complete' })).workflowStatus, 'complete');
+    await passPlayTest(service, id);
     await assert.rejects(
         service.updateWorkflow(id, { state: 'importing' }),
         /cannot transition from complete/,
@@ -196,18 +285,18 @@ test('workflow updates require delivery, validate transitions, and persist termi
 test('a blocked import keeps a resumable request until it is complete', async (context) => {
     const { service } = await fixture(context);
     const { id } = await scanCompleteJob(service);
-    assert.throws(() => service.resumeImport(id), /No persisted import request/);
+    await assert.rejects(() => service.resumeImport(id), /No persisted import request/);
     const batch = service.getManifest(id);
     await service.markDelivered(id, { batchId: batch.batchId });
-    assert.throws(() => service.resumeImport(id), /No persisted import request/);
+    await assert.rejects(() => service.resumeImport(id), /No persisted import request/);
 
     await service.requestImport(id, { cardIds: [threadId] });
-    assert.equal(service.resumeImport(id).importRetryableCount, 1);
+    assert.equal((await service.resumeImport(id)).importRetryableCount, 1);
     await service.updateWorkflow(id, { state: 'importing' });
     await service.updateImportItem(id, { cardId: threadId, state: 'failed', message: '下载超时' });
     await service.updateWorkflow(id, { state: 'blocked', message: '需要用户处理后重试' });
 
-    const resumable = service.resumeImport(id);
+    const resumable = await service.resumeImport(id);
     assert.equal(resumable.workflowStatus, 'blocked');
     assert.equal(resumable.importTerminalCount, 1);
     // failed 是终态但可重试，恢复时仍算剩余项。
@@ -216,7 +305,51 @@ test('a blocked import keeps a resumable request until it is complete', async (c
     await service.updateWorkflow(id, { state: 'importing' });
     await service.updateImportItem(id, { cardId: threadId, state: 'imported' });
     await service.updateWorkflow(id, { state: 'complete' });
-    assert.throws(() => service.resumeImport(id), /already complete/);
+    await assert.doesNotReject(() => service.resumeImport(id), '已发布但尚未试玩仍可恢复');
+    await passPlayTest(service, id);
+    await assert.rejects(() => service.resumeImport(id), /already complete/);
+});
+
+test('batch import item updates persist one round and keep per-item transitions', async (context) => {
+    const { service } = await fixture(context);
+    const secondId = '1478612237869519907';
+    const second = card({
+        id: secondId,
+        threadId: secondId,
+        sourceUrl: `https://discord.com/channels/1380075940285124724/${secondId}`,
+        reactionCount: 5,
+    });
+    const { id } = await scanCompleteJob(service, [card(), second]);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await service.requestImport(id, { cardIds: [threadId, secondId] });
+    await service.updateWorkflow(id, { state: 'importing' });
+
+    const result = await service.updateImportItems(id, {
+        items: [
+            { cardId: threadId, state: 'imported', message: '公共作品已发布' },
+            { cardId: secondId, state: 'failed', message: '下载超时' },
+        ],
+    });
+    assert.deepEqual(result.items.map(item => [item.cardId, item.status]), [
+        [threadId, 'imported'],
+        [secondId, 'failed'],
+    ]);
+    assert.equal(result.importTerminalCount, 2);
+    assert.equal(result.importRetryableCount, 1);
+    const arrayResult = await service.updateImportItems(id, [
+        { cardId: secondId, state: 'imported', message: 'Worker 数组回写成功' },
+    ]);
+    assert.equal(arrayResult.items[0].status, 'imported');
+    assert.equal(arrayResult.importRetryableCount, 0);
+    await assert.rejects(
+        service.updateImportItems(id, { items: [
+            { cardId: threadId, state: 'imported' },
+            { cardId: threadId, state: 'failed' },
+        ] }),
+        /duplicate card ids/,
+    );
+    await service.updateWorkflow(id, { state: 'complete' });
+    assert.equal(service.getJob(id).workflowStatus, 'complete');
 });
 
 test('dashboard exposes safe ranked cards and persists one validated import request', async (context) => {
@@ -351,7 +484,7 @@ test('batch delivery acknowledgements are ordered and idempotent', async (contex
         sourceUrl: `https://discord.com/channels/1380075940285124724/147861223786${String(9520000 + index)}`,
         reactionCount: index,
     }));
-    // 同一栏目分多次 pass 上报是合法的（worker 每 30-50 个帖子上报一批）
+    // 同一栏目分多次 pass 上报是合法的（worker 每 100-150 个帖子上报一批）
     await service.recordPass(queued.id, pass([], posts.slice(0, 125)));
     await service.recordPass(queued.id, pass([], posts.slice(125)));
     for (const source of [TEXT_SOURCE, LIGHT_SOURCE]) {
@@ -487,14 +620,59 @@ test('a completed run with failed items can be resumed to retry them', async (co
     await service.updateWorkflow(id, { state: 'complete' });
 
     // complete 但有 failed：可恢复重试，workflow 允许回到 importing
-    assert.equal(service.resumeImport(id).importRetryableCount, 1);
+    assert.equal((await service.resumeImport(id)).importRetryableCount, 1);
     assert.equal((await service.updateWorkflow(id, { state: 'importing' })).workflowStatus, 'importing');
     await service.updateImportItem(id, { cardId: threadId, state: 'imported' });
     await service.updateWorkflow(id, { state: 'complete' });
     // 全部成功后不再提供恢复
-    assert.throws(() => service.resumeImport(id), /already complete/);
+    await assert.doesNotReject(() => service.resumeImport(id), '已发布但尚未试玩仍可恢复');
+    await passPlayTest(service, id);
+    await assert.rejects(() => service.resumeImport(id), /already complete/);
+    await passPlayTest(service, id);
     await assert.rejects(
         service.updateWorkflow(id, { state: 'importing' }),
         /cannot transition from complete/,
     );
+});
+
+test('play-test results persist separately from publishing and cannot be assigned to unpublished cards', async (context) => {
+    const { service } = await fixture(context);
+    const { id } = await scanCompleteJob(service);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await service.requestImport(id, { cardIds: [threadId] });
+    await assert.rejects(service.verifyImportItem(id, { cardId: threadId, state: 'testing' }), /successfully published/);
+    await service.updateImportItem(id, { cardId: threadId, state: 'imported' });
+    assert.equal(service.dashboardSnapshot().cards[0].verification.status, 'pending');
+    await service.verifyImportItem(id, { cardId: threadId, state: 'blocked', message: '模型未配置' });
+    assert.equal(service.getJob(id).importItems[threadId].status, 'imported');
+    assert.equal(service.latestJob().verificationPendingCount, 1);
+    await service.verifyImportItem(id, {
+        cardId: threadId, state: 'passed', runtime: 'st-compat', workId: 'public-work-1',
+        checks: { publicWork: 'passed', opening: 'passed', reply: 'passed', persistence: 'passed', interaction: 'passed' },
+        message: '一轮回复、按钮和刷新存档通过',
+    });
+    assert.equal(service.latestJob().verificationPassedCount, 1);
+    assert.equal(service.latestJob().verificationPendingCount, 0);
+    assert.equal(service.getJob(id).importItems[threadId].verification.workId, 'public-work-1');
+});
+
+test('publication-only verification is terminal without counting as a successful play test', async (context) => {
+    const { service, directory } = await fixture(context);
+    const { id } = await scanCompleteJob(service);
+    await service.markDelivered(id, { batchId: service.getManifest(id).batchId });
+    await service.requestImport(id, { cardIds: [threadId] });
+    await service.updateImportItem(id, { cardId: threadId, state: 'imported' });
+    await service.verifyImportItem(id, {
+        cardId: threadId, state: 'skipped', workId: 'public-work-1',
+        checks: { publicWork: 'passed' }, message: '用户要求仅导入、不试玩',
+    });
+    await service.updateWorkflow(id, { state: 'complete' });
+    const summary = service.latestJob();
+    assert.equal(summary.verificationPassedCount, 0);
+    assert.equal(summary.verificationSkippedCount, 1);
+    assert.equal(summary.verificationPendingCount, 0);
+    await assert.rejects(() => service.resumeImport(id), /already complete/);
+    await assert.rejects(service.updateWorkflow(id, { state: 'importing' }), /without retryable/);
+    const saved = JSON.parse(await fs.readFile(path.join(directory, 'state.json'), 'utf8'));
+    assert.equal(saved.jobs[0].importItems[threadId].verification.status, 'skipped');
 });

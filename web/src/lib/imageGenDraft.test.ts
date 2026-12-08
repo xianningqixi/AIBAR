@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ImageGenSettings } from '@/api/types'
-import { parseImageGenDraft } from './imageGenDraft'
+import type { ImageGenSettings, ModelProfile } from '@/api/types'
+import { buildImageGenDraftPayload, parseImageGenDraft, selectImageDraftProfile } from './imageGenDraft'
 
 const fallback: ImageGenSettings = {
   provider: 'novel',
@@ -21,6 +21,25 @@ const fallback: ImageGenSettings = {
 }
 
 const openaiFallback: ImageGenSettings = { ...fallback, provider: 'openai' }
+
+const qwenProfile = { id: 'qwen38', name: 'Qwen3.8', model: 'Huihui-Qwen3.8-27B-abliterated', source: 'custom', enabled: true } as ModelProfile
+
+it('优化选择已启用的 Qwen3.8，优先实际模型名，不退回其他聊天模型', () => {
+  const other = { ...qwenProfile, id: 'other', name: 'Other', model: 'qwen3.5' }
+  const disabled = { ...qwenProfile, id: 'disabled', enabled: false }
+  const named = { ...qwenProfile, id: 'named', model: 'provider-alias' }
+  expect(selectImageDraftProfile([other, disabled, named, qwenProfile])?.id).toBe('qwen38')
+  expect(selectImageDraftProfile([named])?.id).toBe('named')
+  expect(selectImageDraftProfile([other, disabled])).toBeUndefined()
+})
+
+it('扩写方向留空时保留原意，用户填写的方向单独传入 Qwen3.8', () => {
+  const blank = buildImageGenDraftPayload(qwenProfile, '雨中的城市', fallback, 'settings')
+  const custom = buildImageGenDraftPayload(qwenProfile, '雨中的城市', fallback, 'settings', '水彩风格，蓝绿色调')
+  expect(blank.aibar_model_id).toBe('qwen38')
+  expect(JSON.stringify(blank.messages)).toContain('扩写方向：未填写；保留原意，不预设风格倾向。')
+  expect(JSON.stringify(custom.messages)).toContain('扩写方向：水彩风格，蓝绿色调')
+})
 
 const validJson = JSON.stringify({
   prompt: 'a detective in a rainy alley',

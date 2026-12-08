@@ -9,6 +9,10 @@ export interface SessionUser {
   created: number
 }
 
+export function getAuthOptions(): Promise<{ registrationEnabled: boolean }> {
+  return apiGet('/api/aibar/public/config')
+}
+
 export interface RegistrationRequest {
   id: string
   handle: string

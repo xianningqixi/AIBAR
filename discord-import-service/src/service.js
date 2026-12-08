@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import { normalizeVerification, verificationProgress } from './verification.js';
+import { assertImportableContent } from './import-policy.js';
+import { needsProvenanceConsent, normalizeProvenanceConsent, recordProvenanceConsent, PROVENANCE_REASON } from './provenance.js';
 
 import { DISCORD_CHANNEL_ID, DISCORD_SOURCES } from './config.js';
 import {
@@ -110,7 +113,7 @@ function normalizeWorkflowUpdate(value) {
 
 function normalizeImportRequest(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('importRequest must be an object');
-    const unsupported = Object.keys(value).find(key => key !== 'cardIds');
+    const unsupported = Object.keys(value).find(key => !['cardIds', 'provenanceConsent'].includes(key));
     if (unsupported) throw new Error(`importRequest.${unsupported} is not allowed`);
     if (!Array.isArray(value.cardIds) || !value.cardIds.length || value.cardIds.length > 1000) {
         throw new Error('importRequest.cardIds must contain 1 to 1000 items');
@@ -118,12 +121,12 @@ function normalizeImportRequest(value) {
     const cardIds = value.cardIds.map((id) => String(id || '').trim());
     if (cardIds.some(id => !/^\d{17,20}$/.test(id))) throw new Error('importRequest.cardIds contains an invalid card id');
     if (new Set(cardIds).size !== cardIds.length) throw new Error('importRequest.cardIds contains duplicates');
-    return { cardIds };
+    return { cardIds, provenanceConsent: normalizeProvenanceConsent(value.provenanceConsent) };
 }
 
 function normalizeImportItemUpdate(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('importItem must be an object');
-    const allowed = new Set(['cardId', 'state', 'message']);
+    const allowed = new Set(['cardId', 'state', 'message', 'reasonCode']);
     const unsupported = Object.keys(value).find(key => !allowed.has(key));
     if (unsupported) throw new Error(`importItem.${unsupported} is not allowed`);
     const cardId = String(value.cardId || '').trim();
@@ -132,7 +135,28 @@ function normalizeImportItemUpdate(value) {
     if (!/^\d{17,20}$/.test(cardId)) throw new Error('importItem.cardId is required');
     if (!IMPORT_ITEM_STATES.has(state) || state === 'pending') throw new Error('importItem.state is invalid');
     if (message.length > 500) throw new Error('importItem.message is too long');
-    return { cardId, state, message };
+    const reasonCode = value.reasonCode ?? '';
+    if (reasonCode !== '' && (reasonCode !== PROVENANCE_REASON || state !== 'failed')) {
+        throw new Error('importItem.reasonCode is invalid');
+    }
+    assertImportableContent(state, message);
+    return { cardId, state, message, reasonCode };
+}
+
+function normalizeImportItemsUpdate(value) {
+    // Worker/runbook 使用数组文件，兼容原来的 { items } API 信封。
+    if (Array.isArray(value)) value = { items: value };
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('importItems must be an object');
+    const unsupported = Object.keys(value).find(key => key !== 'items');
+    if (unsupported) throw new Error(`importItems.${unsupported} is not allowed`);
+    if (!Array.isArray(value.items) || !value.items.length || value.items.length > 100) {
+        throw new Error('importItems.items must contain 1 to 100 items');
+    }
+    const items = value.items.map(normalizeImportItemUpdate);
+    if (new Set(items.map(item => item.cardId)).size !== items.length) {
+        throw new Error('importItems.items contains duplicate card ids');
+    }
+    return { items };
 }
 
 function findJob(state, id) {
@@ -287,6 +311,8 @@ function dashboardCards(job, seenThreadIds = new Set()) {
                 previouslySeen: seenThreadIds.has(card.threadId || card.id),
                 importStatus: item?.status || '',
                 importMessage: item?.message || '',
+                needsProvenanceConsent: needsProvenanceConsent(item),
+                verification: item?.verification || (item?.status === 'imported' ? { status: 'pending' } : null),
             };
         })
         .sort((left, right) => (
@@ -304,8 +330,29 @@ function importProgress(job) {
     return { requested: requested.length, terminal, retryable };
 }
 
+function applyImportItemUpdate(job, update, updatedAt) {
+    const item = job.importItems?.[update.cardId];
+    if (job.status !== 'delivered' || !item || !job.importRequest?.cardIds?.includes(update.cardId)) {
+        const error = new Error('Import item is not part of the active request');
+        error.statusCode = 409;
+        throw error;
+    }
+    if (TERMINAL_IMPORT_ITEM_STATES.has(item.status) && item.status !== 'failed' && item.status !== update.state) {
+        const error = new Error(`Import item cannot transition from ${item.status} to ${update.state}`);
+        error.statusCode = 409;
+        throw error;
+    }
+    item.status = update.state;
+    item.message = update.message;
+    if (update.reasonCode) item.reasonCode = update.reasonCode;
+    else delete item.reasonCode;
+    item.updatedAt = updatedAt;
+    return { cardId: update.cardId, ...item };
+}
+
 function summary(job) {
     const progress = importProgress(job);
+    const verification = verificationProgress(job);
     const sources = jobSources(job);
     const filters = job.filters || { tags: [], tagMatch: 'any' };
     const tagCount = sources.reduce((total, source) => total + sourceCatalog(job, source.channelId).length, 0);
@@ -338,6 +385,12 @@ function summary(job) {
         importRequestedCount: progress.requested,
         importTerminalCount: progress.terminal,
         importRetryableCount: progress.retryable,
+        provenanceRequiredCount: Object.values(job.importItems || {}).filter(needsProvenanceConsent).length,
+        verificationTotalCount: verification.total,
+        verificationPassedCount: verification.passed,
+        verificationSkippedCount: verification.skipped,
+        verificationFailedCount: verification.failed,
+        verificationPendingCount: verification.pending,
         dedupedImportedCount: job.dedupedImportedCount || 0,
         missingCoverage: missingCoverage(job),
         workerId: job.workerId || '',
@@ -420,6 +473,9 @@ export class DiscordImportService {
             now: iso(this.clock),
             worker: this.workerStatus(),
             latestJob: latest ? summary(latest) : null,
+            provenanceConsent: latest?.importRequest?.provenanceConsent
+                && latest.importRequest.provenanceConsent.targetUrl === this.config.aibarUrl
+                ? latest.importRequest.provenanceConsent : null,
             cards: dashboardCards(latest, seen),
             jobs: state.jobs.slice(0, 12).map(summary),
         };
@@ -629,7 +685,8 @@ export class DiscordImportService {
                 throw error;
             }
             // complete → importing 仅用于重试失败项：全部成功/跳过时保持终态
-            if (current === 'complete' && workflow.state === 'importing' && !importProgress(job).retryable) {
+            if (current === 'complete' && workflow.state === 'importing' && !importProgress(job).retryable
+                && verificationProgress(job).total === verificationProgress(job).passed + verificationProgress(job).skipped) {
                 const error = new Error(`Workflow cannot transition from complete to importing without retryable items`);
                 error.statusCode = 409;
                 throw error;
@@ -668,6 +725,10 @@ export class DiscordImportService {
             const existing = job.importRequest?.cardIds || [];
             if (existing.length) {
                 if (existing.length === request.cardIds.length && existing.every((cardId, index) => cardId === request.cardIds[index])) {
+                    if (request.provenanceConsent) {
+                        recordProvenanceConsent(job, this.config.aibarUrl, requestedAt);
+                        job.updatedAt = requestedAt;
+                    }
                     return summary(job);
                 }
                 const error = new Error('This job already has an import request');
@@ -689,6 +750,7 @@ export class DiscordImportService {
                 message: '',
                 updatedAt: requestedAt,
             }]));
+            if (request.provenanceConsent) recordProvenanceConsent(job, this.config.aibarUrl, requestedAt);
             job.workflowMessage = `已请求发布 ${request.cardIds.length} 项，等待 Worker`;
             job.workflowUpdatedAt = requestedAt;
             job.updatedAt = requestedAt;
@@ -696,20 +758,32 @@ export class DiscordImportService {
         });
     }
 
-    // “继续发布”只校验已持久化请求仍可恢复，不改任务状态；由 HTTP 层再启动一次性发布 Worker。
-    resumeImport(id) {
-        const job = findJob(this.store.read(), id);
-        if (job.status !== 'delivered' || !job.importRequest?.cardIds?.length) {
-            const error = new Error('No persisted import request to resume');
-            error.statusCode = 409;
-            throw error;
+    // 先保存本次明确勾选的授权，成功落盘后才由 HTTP 层启动 Worker。
+    async resumeImport(id, value = {}) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)
+            || Object.keys(value).some(key => key !== 'provenanceConsent')) {
+            throw new Error('Invalid import resume request');
         }
-        if (job.workflowStatus === 'complete' && !importProgress(job).retryable) {
-            const error = new Error('Import is already complete');
-            error.statusCode = 409;
-            throw error;
-        }
-        return summary(job);
+        const consent = normalizeProvenanceConsent(value.provenanceConsent);
+        return this.store.update((state) => {
+            const job = findJob(state, id);
+            if (job.status !== 'delivered' || !job.importRequest?.cardIds?.length) {
+                const error = new Error('No persisted import request to resume');
+                error.statusCode = 409;
+                throw error;
+            }
+            if (job.workflowStatus === 'complete' && !importProgress(job).retryable
+                && verificationProgress(job).total === verificationProgress(job).passed + verificationProgress(job).skipped) {
+                const error = new Error('Import is already complete');
+                error.statusCode = 409;
+                throw error;
+            }
+            if (consent) {
+                recordProvenanceConsent(job, this.config.aibarUrl, iso(this.clock));
+                job.updatedAt = iso(this.clock);
+            }
+            return summary(job);
+        });
     }
 
     async updateImportItem(id, value) {
@@ -717,22 +791,36 @@ export class DiscordImportService {
         const updatedAt = iso(this.clock);
         return this.store.update((state) => {
             const job = findJob(state, id);
-            const item = job.importItems?.[update.cardId];
-            if (job.status !== 'delivered' || !item || !job.importRequest?.cardIds?.includes(update.cardId)) {
-                const error = new Error('Import item is not part of the active request');
-                error.statusCode = 409;
-                throw error;
-            }
-            if (TERMINAL_IMPORT_ITEM_STATES.has(item.status) && item.status !== 'failed' && item.status !== update.state) {
-                const error = new Error(`Import item cannot transition from ${item.status} to ${update.state}`);
-                error.statusCode = 409;
-                throw error;
-            }
-            item.status = update.state;
-            item.message = update.message;
-            item.updatedAt = updatedAt;
+            const item = applyImportItemUpdate(job, update, updatedAt);
             job.updatedAt = updatedAt;
-            return { ...summary(job), item: { cardId: update.cardId, ...item } };
+            return { ...summary(job), item };
+        });
+    }
+
+    async updateImportItems(id, value) {
+        const { items: updates } = normalizeImportItemsUpdate(value);
+        const updatedAt = iso(this.clock);
+        return this.store.update((state) => {
+            const job = findJob(state, id);
+            const items = updates.map(update => applyImportItemUpdate(job, update, updatedAt));
+            job.updatedAt = updatedAt;
+            return { ...summary(job), items };
+        });
+    }
+
+    async verifyImportItem(id, value) {
+        const update = normalizeVerification(value);
+        const updatedAt = iso(this.clock);
+        return this.store.update((state) => {
+            const job = findJob(state, id);
+            const item = job.importItems?.[update.cardId];
+            if (!job.importRequest?.cardIds?.includes(update.cardId) || item?.status !== 'imported') {
+                throw Object.assign(new Error('Only a successfully published requested card can be play-tested'), { statusCode: 409 });
+            }
+            const { cardId, state: status, ...result } = update;
+            item.verification = { ...result, status, updatedAt };
+            job.updatedAt = updatedAt;
+            return { ...summary(job), item: { cardId, ...item } };
         });
     }
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SERVICE_TIMEZONE } from './time.js';
+import { normalizeBrowserEndpoint } from './browser.js';
 
 export const DISCORD_GUILD_ID = '1380075940285124724';
 export const DISCORD_SOURCES = Object.freeze([
@@ -41,7 +42,8 @@ export function loadConfig() {
         channelId: DISCORD_CHANNEL_ID,
         channelName: 'NSFW-男性向',
         sources: DISCORD_SOURCES.map(source => ({ ...source })),
-        aibarUrl: process.env.AIBAR_DISCORD_AIBAR_URL || 'https://172.86.116.166/aibar/#/hub?source=discord',
+        aibarUrl: process.env.AIBAR_DISCORD_AIBAR_URL || 'http://127.0.0.1:8001/aibar/#/hub?source=discord',
+        browserCdpUrl: normalizeBrowserEndpoint(process.env.AIBAR_DISCORD_BROWSER_CDP_URL || undefined),
         workspaceDirectory: repositoryRoot,
         codexCommand: process.env.AIBAR_DISCORD_CODEX_BIN
             || (fs.existsSync(bundledCodexCommand) ? bundledCodexCommand : 'codex'),

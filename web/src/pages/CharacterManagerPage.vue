@@ -180,6 +180,7 @@ async function duplicate(character: Character) {
   const newName = await promptDialog({ title: '副本角色名', defaultValue: `${character.name} 副本` })
   if (!newName?.trim()) return
   try {
+    character = await chars.ensureFullCharacter(character.avatar)
     const trimmed = newName.trim()
     const next = {
       ch_name: trimmed,

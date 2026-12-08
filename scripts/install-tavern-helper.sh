@@ -75,4 +75,6 @@ NODE
 test -s "$target_dir/dist/index.js"
 test -s "$target_dir/dist/index.css"
 
+node "$(dirname "${BASH_SOURCE[0]}")/patch-tavern-helper.mjs" "$target_dir"
+
 echo "Installed TavernHelper $EXPECTED_VERSION from $EXPECTED_COMMIT"

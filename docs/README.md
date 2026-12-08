@@ -10,6 +10,7 @@
 | [`discord-browser-import.md`](./discord-browser-import.md) | Discord 浏览器协作导入的版本 1 契约：manifest schema、双阶段授权、安全红线、去重规则 | 前后端开发 / 浏览器助手 |
 | [`local-discord-import-service.md`](./local-discord-import-service.md) | 本地 Discord 手动同步/发布服务的契约与所有权边界：loopback 面板、任务与 worker 心跳、token 鉴权 | 管理员 / 前后端开发 |
 | [`aibar-web-app-bridge.md`](./aibar-web-app-bridge.md) | 第三方网页应用在 AIBAR 隔离页运行的桥接协议 | 前端开发 / 应用作者 |
+| [`telegram-card-compatibility-plan.md`](./telegram-card-compatibility-plan.md) | Telegram 重前端卡适配实现与验证：能力分类、文字展示、存档保留与网页接续 | Bot / 前后端开发 |
 | [`PLAN.md`](./PLAN.md) | 原始实施/对照计划（中文，历史资料），解释设计取舍与旧 `simple-ui.js` 基线的差异 | 新成员了解背景 |
 
 约定：新的跨组件契约或运维方案放本目录；单组件的说明放各自目录（如 `telegram-bot/README.md`）；本索引随文档增删同步更新。

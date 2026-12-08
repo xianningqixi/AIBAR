@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { createStCompatibilityApproval, ST_COMPAT_APPROVAL_TTL_MS } from './stCompatibility'
 
 describe('createStCompatibilityApproval', () => {
+  it('hands off only the selected shared model identifier', () => {
+    const approval = createStCompatibilityApproval(
+      { name: 'Complex', avatar: 'complex.png' }, 'chat', '/aibar/', 0, 'shared-qwen',
+    )
+    expect(approval.modelId).toBe('shared-qwen')
+    expect(approval.characterName).toBe('Complex')
+    expect(Object.keys(approval).sort()).toEqual(['avatar', 'characterName', 'chat', 'expiresAt', 'modelId', 'returnTo', 'version'])
+  })
   it('creates a short-lived same-origin handoff without embedding card data', () => {
     const approval = createStCompatibilityApproval(
       { name: 'Complex', avatar: 'complex.png' },

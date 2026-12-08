@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { ImageAsset, ImageGenSettings, ModelProfile } from '@/api/types'
-import { generateReply } from '@/api/generate'
+import type { ImageAsset, ImageGenSettings } from '@/api/types'
 import { useImageGenStore } from '@/stores/imageGen'
-import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { useUiStore } from '@/stores/ui'
-import { buildImageGenDraftPayload, parseImageGenDraft } from '@/lib/imageGenDraft'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
@@ -18,7 +15,6 @@ const props = defineProps<{
   contextType: string
   contextId: string
   actionLabel?: string
-  draftProfile?: ModelProfile | null
 }>()
 
 const emit = defineEmits<{
@@ -26,10 +22,10 @@ const emit = defineEmits<{
 }>()
 
 const imageGen = useImageGenStore()
-const models = useModelProfilesStore()
 const ui = useUiStore()
 const router = useRouter()
 const promptDraft = ref(props.prompt)
+const optimizationDirection = ref('')
 const lastPropPrompt = ref(props.prompt)
 const generatedAsset = ref<ImageAsset | null>(null)
 const optimizing = ref(false)
@@ -55,9 +51,10 @@ const previewAspect = computed(() => {
 const draftParameterText = computed(() => {
   const settings = draftSettings.value
   if (!settings) return ''
-  const size = imageGen.settings.provider === 'openai'
+  const size = ['openai', 'shared'].includes(imageGen.settings.provider)
     ? settings.openaiSize || imageGen.settings.openaiSize
     : `${settings.width || imageGen.settings.width}x${settings.height || imageGen.settings.height}`
+  if (['openai', 'shared'].includes(imageGen.settings.provider)) return size
   const pieces = [
     size,
     settings.steps ? `${settings.steps} steps` : '',
@@ -119,23 +116,14 @@ async function optimizePrompt() {
     ui.addToast('先写一句你想要的画面', 'warning')
     return
   }
-  if (!models.loaded) await models.loadSecrets()
-  const profile = props.draftProfile || models.activeProfile
-  if (!profile) {
-    ui.addToast('未配置可用大模型，先到模型连接里添加一个渠道', 'warning')
-    return
-  }
   optimizing.value = true
   draftReason.value = ''
   try {
-    const reply = await generateReply(buildImageGenDraftPayload(
-      profile,
-      promptDraft.value,
-      imageGen.settings,
-      props.contextType,
-    ))
-    const draft = parseImageGenDraft(reply, imageGen.settings)
-    if (!draft.prompt) throw new Error('模型没有返回有效 Prompt')
+    const contextId = props.contextId
+    const originalPrompt = promptDraft.value
+    const originalDirection = optimizationDirection.value
+    const draft = await imageGen.optimizePrompt(originalPrompt, props.contextType, originalDirection)
+    if (contextId !== props.contextId || promptDraft.value !== originalPrompt || optimizationDirection.value !== originalDirection) return
 
     promptDraft.value = draft.prompt
     draftReason.value = draft.reason
@@ -186,8 +174,17 @@ async function optimizePrompt() {
           placeholder="先用自然语言描述画面，再点“优化提示词”生成更适合文生图的 Prompt"
         />
         <p class="mt-2 text-[11px] leading-relaxed text-ink-muted">
-          优化后会替换成英文成图 Prompt，并把敏感桥段修饰成更含蓄的镜头语言。
+          使用 Qwen3.8 优化提示词；扩写方向留空时保留原意。
         </p>
+        <label class="mt-3 block text-xs text-ink-secondary">
+          扩写方向（选填）
+          <AppTextarea
+            v-model="optimizationDirection"
+            :rows="2"
+            class="mt-1"
+            placeholder="填写希望调整的画风、构图、色调或细节；留空则保留原意"
+          />
+        </label>
         <p v-if="draftReason" class="mt-2 rounded-md bg-surface-sunken px-3 py-2 text-[11px] leading-relaxed text-ink-muted ring-1 ring-border-subtle">
           优化说明：{{ draftReason }}
         </p>

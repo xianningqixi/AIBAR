@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{
   // 标题字号：默认 text-base，详情页传入 text-lg 更突出内容名
   titleClass?: string
   // 与页面正文的 mx-auto max-w-* 容器保持一致，避免标题与内容错位
-  width?: '4xl' | '5xl' | '6xl'
+  width?: '4xl' | '5xl' | '6xl' | 'page'
 }>(), {
   showBack: true,
   mobileOnlyBack: false,
@@ -36,6 +36,7 @@ const maxWidthClass = computed(() => {
     '4xl': 'max-w-4xl',
     '5xl': 'max-w-5xl',
     '6xl': 'max-w-6xl',
+    page: 'max-w-none',
   }
   return map[props.width]
 })
@@ -59,7 +60,7 @@ function goBack() {
       sticky ? 'sticky top-0' : '',
     ]"
   >
-    <div class="px-5 md:px-8 lg:px-10">
+    <div :class="width === 'page' ? 'page-shell !py-0' : 'px-5 md:px-8 lg:px-10'">
       <!-- 桌面保持 h-16；移动端可将较多的操作按钮放在标题下方 -->
       <div :class="[
         'mx-auto flex items-center gap-3',

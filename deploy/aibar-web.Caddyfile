@@ -1,0 +1,41 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 5m
+			idle 1m
+		}
+		max_header_size 32KB
+	}
+}
+
+# Advertised entry: https://10.116.0.52:8444/aibar/ (cloud-mapped address).
+# Bind to the actual guest interfaces that receive the mapped traffic.
+https://192.168.0.174:8444, https://192.168.0.156:8444, https://10.116.0.52:8444 {
+	bind 192.168.0.174 192.168.0.156 10.116.0.52
+	tls {$AIBAR_WEB_TLS_DIR}/cert.pem {$AIBAR_WEB_TLS_DIR}/key.pem
+	header {
+		-Server
+		-X-Powered-By
+		-X-Response-Time
+		Strict-Transport-Security "max-age=31536000"
+		Referrer-Policy "same-origin"
+		X-Content-Type-Options "nosniff"
+	}
+	request_body {
+		max_size 128MB
+	}
+	@localRecovery path_regexp localRecovery (?i)^/api/users/recover-step[12]/?$
+	respond @localRecovery 404
+
+	reverse_proxy 127.0.0.1:8001 {
+		# Always overwrite untrusted incoming proxy headers with the actual connection source.
+		header_up X-Forwarded-For {remote_host}
+		header_up -X-Real-IP
+		header_up -CF-Connecting-IP
+		header_down Set-Cookie "(.*)" "$1; Secure"
+	}
+}

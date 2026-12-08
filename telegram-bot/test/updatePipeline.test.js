@@ -58,6 +58,31 @@ test('serializes each user while allowing different users to run concurrently', 
   assert.deepEqual(settled, [1, 2, 3]);
 });
 
+test('callback clicks and messages from the same user share the serial queue, not the bot author', async () => {
+  const started = deferred();
+  const release = deferred();
+  const events = [];
+  const pipeline = createUpdatePipeline({
+    async handle(item) {
+      events.push(`start:${item.update_id}`);
+      if (item.update_id === 1) { started.resolve(); await release.promise; }
+      events.push(`end:${item.update_id}`);
+    },
+    async onSettled() {},
+  });
+  pipeline.enqueue([update(1, 10)]);
+  await started.promise;
+  pipeline.enqueue([{
+    update_id: 2,
+    callback_query: { from: { id: 10 }, message: { from: { id: 999 }, chat: { id: 10 } } },
+  }, update(3, 20)]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['start:1', 'start:3', 'end:3']);
+  release.resolve();
+  await pipeline.drain();
+  assert.ok(events.indexOf('start:2') > events.indexOf('end:1'));
+});
+
 test('does not commit a failed update or run later updates for the same user', async () => {
   const handled = [];
   const failed = [];

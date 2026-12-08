@@ -33,7 +33,9 @@
             <input id="limit-input" type="number" min="10" max="300" step="10" value="100" aria-label="采集目标数量" />
           </label>
           <a id="aibar-link" class="text-link" href="#" target="_blank" rel="noreferrer">打开 AIBAR</a>
+          <button id="browser-check-button" class="secondary-button" type="button">检查浏览器</button>
         </div>
+        <p id="browser-message" class="action-message" role="status" aria-live="polite"></p>
         <nav id="discord-links" class="source-links" aria-label="Discord 来源栏目"></nav>
         <p id="action-message" class="action-message" role="status" aria-live="polite"></p>
       </div>
@@ -77,6 +79,15 @@
         <span id="candidate-summary" class="muted">等待同步列表</span>
       </div>
       <div id="tag-filters" class="tag-filters" hidden></div>
+      <div id="provenance-panel" class="provenance-panel" hidden>
+        <strong>动态溯源公开授权</strong>
+        <label class="provenance-choice">
+          <input id="provenance-consent" type="checkbox" aria-describedby="provenance-status">
+          <span>我同意为本次待发布的角色卡生成、下载含我当前 Discord 账号 ID 的加密溯源凭证，并将该凭证随卡片发布到目标 AIBAR 公共作品区。</span>
+        </label>
+        <p id="provenance-status" class="muted" role="status"></p>
+        <small>授权仅用于本次任务、当前目标服务及待发布卡片；勾选后点击下方发布按钮才会保存。不勾选仍可发布不要求溯源授权的卡。</small>
+      </div>
       <div class="table-wrap candidate-table-wrap">
         <table class="candidate-table">
           <thead>
@@ -87,10 +98,11 @@
               <th>标签</th>
               <th>热度</th>
               <th>处理结果</th>
+              <th>导入后试玩</th>
             </tr>
           </thead>
           <tbody id="cards-body">
-            <tr><td colspan="6" class="empty-row">等待同步列表</td></tr>
+            <tr><td colspan="7" class="empty-row">等待同步列表</td></tr>
           </tbody>
         </table>
       </div>

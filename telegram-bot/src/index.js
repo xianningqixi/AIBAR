@@ -19,7 +19,10 @@ import {
   settleRuntimeStateUpdate,
   telegramUpdateId,
 } from './runtimeState.js';
-import { createRetryingUpdateHandler, createUpdatePipeline } from './updatePipeline.js';
+import { analyzeTelegramCard, normalizePublicUrl, telegramText, webChatMessage } from './cardPresentation.js';
+import { appendChatMessages, ChatConflictError, readChatSnapshot, replyForSnapshot } from './chatStorage.js';
+import { createRetryingUpdateHandler, createUpdatePipeline, updateActor, updateChat } from './updatePipeline.js';
+import { handleRegenerationCallback, regenerateReply, regenerationKeyboard, RegenerationUnavailableError } from './replyRegeneration.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -29,6 +32,7 @@ const ENV_WRITE_ORDER = [
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_ALLOWED_USER_IDS',
   'ST_BASE_URL',
+  'AIBAR_PUBLIC_URL',
   'ST_USER_HANDLE',
   'ST_USER_PASSWORD',
   'AIBAR_MODEL_PROFILE_ID',
@@ -77,6 +81,27 @@ async function main() {
 }
 
 async function handleUpdate(update) {
+  try {
+    await dispatchUpdate(update);
+  } catch (error) {
+    if (!(error instanceof ChatConflictError) && !(error instanceof RegenerationUnavailableError)) throw error;
+    await sendMessage(updateChat(update).id, error.message);
+  }
+}
+
+async function dispatchUpdate(update) {
+  if (update.callback_query) {
+    return handleRegenerationCallback(update.callback_query, {
+      isAllowed, getSession,
+      async answer(text) {
+        // 已排队的回调可能超过 Telegram 的确认时限，确认失败不应重新触发模型。
+        await telegram('answerCallbackQuery', { callback_query_id: update.callback_query.id, text }).catch(error => {
+          console.warn('Callback acknowledgement failed:', error.message);
+        });
+      },
+      regenerate: (session, from, callbackData) => regenerateLastAnswer(session, from, update, callbackData),
+    });
+  }
   const message = update.message;
   if (!message?.chat || !message.from) return;
 
@@ -140,6 +165,11 @@ async function handleCommand(text, session, from, update) {
       return showHistory(session, arg);
     case '/retry':
       return retryLastUserMessage(session, from, update);
+    case '/regenerate':
+    case '/regen':
+      return regenerateLastAnswer(session, from, update);
+    case '/web':
+      return openWebChat(session);
     case '/current':
       return showCurrent(session);
     case '/new':
@@ -163,7 +193,9 @@ async function sendHelp(chatId) {
     '/resume 1 - 接续 /chats 或 /recent 里的聊天',
     '/history - 查看当前聊天最近几条',
     '/retry - 重试当前聊天最后一条用户消息',
+    '/regenerate - 重新生成最后一条回答，保留旧版本',
     '/current - 当前角色和聊天',
+    '/web - 打开当前角色的网页聊天/交互界面',
     '/new - 当前角色新开聊天',
     '/reset - 清空绑定',
     '',
@@ -174,12 +206,12 @@ async function sendHelp(chatId) {
 async function listCharacters(session) {
   const characters = await st.post('/api/characters/all');
   const list = Array.isArray(characters) ? characters.filter((item) => item?.name && item?.avatar) : [];
-  session.lastCharacters = list.slice(0, 30).map((item) => ({ name: item.name, avatar: item.avatar }));
+  session.lastCharacters = list.slice(0, 30).map((item) => ({ name: telegramText(item.name), avatar: item.avatar, requiresWeb: analyzeTelegramCard(item).requiresWeb }));
   if (!session.lastCharacters.length) {
     await sendMessage(session.chatId, '角色库为空。请先在 AIBAR/ST 里导入或创建角色。');
     return;
   }
-  const lines = session.lastCharacters.map((item, index) => `${index + 1}. ${item.name}`);
+  const lines = session.lastCharacters.map((item, index) => `${index + 1}. ${item.name}${item.requiresWeb ? ' · 网页交互' : ''}`);
   await sendMessage(session.chatId, `选择角色：\n\n${lines.join('\n')}\n\n发送 /use 编号，例如 /use 1`);
 }
 
@@ -212,6 +244,7 @@ async function useCharacter(session, arg) {
     const entry = chats[0];
     session.chatFile = normalizeChatFileName(entry.fileName);
     session.lastChats = chats.slice(0, 30);
+    if (await requireWebChat(character, session)) return;
     await setDefaultCharacterChat(character.avatar, session.chatFile);
     await sendMessage(session.chatId, [
       `已选择：${character.name}`,
@@ -222,10 +255,13 @@ async function useCharacter(session, arg) {
     return;
   }
 
+  session.chatFile = '';
+  if (await requireWebChat(character, session)) return;
   session.chatFile = createChatName(character, 'Telegram');
-  await saveNewChat(character, session.chatFile, session.userId);
+  const greeting = await saveNewChat(character, session.chatFile, session.userId);
   await setDefaultCharacterChat(character.avatar, session.chatFile);
   await sendMessage(session.chatId, `已选择：${character.name}\n还没有历史聊天，已新建一条。现在可以直接发消息。`);
+  if (greeting) await sendLongMessage(session.chatId, telegramText(greeting) || '开场包含交互内容，请发送 /web 查看。');
 }
 
 async function showCurrent(session) {
@@ -247,10 +283,13 @@ async function newChat(session) {
   }
   const character = await st.post('/api/characters/get', { avatar_url: session.characterAvatar });
   session.characterName = character.name;
+  session.chatFile = '';
+  if (await requireWebChat(character, session)) return;
   session.chatFile = createChatName(character, 'Telegram');
-  await saveNewChat(character, session.chatFile, session.userId);
+  const greeting = await saveNewChat(character, session.chatFile, session.userId);
   await setDefaultCharacterChat(character.avatar, session.chatFile);
   await sendMessage(session.chatId, `已为 ${character.name} 新开聊天。Web 端也能在聊天记录里看到。`);
+  if (greeting) await sendLongMessage(session.chatId, telegramText(greeting) || '开场包含交互内容，请发送 /web 查看。');
 }
 
 async function listChats(session) {
@@ -308,6 +347,7 @@ async function resumeChat(session, arg) {
   session.characterAvatar = character.avatar;
   session.characterName = character.name;
   session.chatFile = normalizeChatFileName(entry.fileName);
+  if (await requireWebChat(character, session)) return;
   await setDefaultCharacterChat(character.avatar, session.chatFile);
 
   const current = await fetchChatSafe(character, session.chatFile);
@@ -335,7 +375,7 @@ async function showHistory(session, arg) {
   }
   const lines = recent.map((message, index) => {
     const role = message.role === 'assistant' ? (character.name || '角色') : '你';
-    return `${index + 1}. ${role}：${compactText(message.content, 700)}`;
+    return `${index + 1}. ${role}：${compactText(telegramText(message.content) || '交互内容，请使用 /web 查看', 700)}`;
   });
   await sendLongMessage(session.chatId, [
     `最近 ${recent.length} 条：`,
@@ -354,6 +394,7 @@ async function handleChatText(text, session, from, update, updateId) {
 
   const character = await st.post('/api/characters/get', { avatar_url: session.characterAvatar });
   session.characterName = character.name;
+  if (await requireWebChat(character, session)) return;
   const createdChatFile = !session.chatFile;
   if (!session.chatFile) {
     session.chatFile = createChatName(character, 'Telegram');
@@ -363,15 +404,17 @@ async function handleChatText(text, session, from, update, updateId) {
     });
   }
 
-  const current = await fetchChatSafe(character, session.chatFile);
+  let current = await fetchChatSafe(character, session.chatFile);
   const existingAssistant = current.messages.find((message) => (
     message.role === 'assistant' && message.telegramUpdateId === updateId
   ));
   if (existingAssistant) {
-    await deliverGeneratedReply(update, session.chatId, existingAssistant.content);
+    await deliverGeneratedReply(update, session, existingAssistant.content, current);
     return;
   }
 
+  const progress = getRuntimeStateUpdateProgress(state, update);
+  const cachedReply = replyForSnapshot(progress, current.revision);
   const now = new Date().toISOString();
   const existingUser = current.messages.some((message) => (
     message.role === 'user' && message.telegramUpdateId === updateId
@@ -383,7 +426,7 @@ async function handleChatText(text, session, from, update, updateId) {
       { role: 'user', content: text, date: now, telegramUpdateId: updateId },
     ];
   if (!existingUser) {
-    await saveChat(character, session.chatFile, messages, current.metadata);
+    current = await appendChatMessages(st, character, session.chatFile, current, [messages.at(-1)]);
     setUpdateProgress(update, {
       userMessageSaved: true,
       characterAvatar: character.avatar,
@@ -394,25 +437,16 @@ async function handleChatText(text, session, from, update, updateId) {
     }
   }
 
-  const progress = getRuntimeStateUpdateProgress(state, update);
-  const reply = typeof progress.reply === 'string' && progress.reply.trim()
-    ? progress.reply.trim()
-    : await generateAssistantReply(character, messages, current.metadata, from);
+  const reply = cachedReply
+    || await generateAssistantReply(character, messages, current.metadata, from);
   if (!reply) return;
-  if (progress.reply !== reply) setUpdateProgress(update, { reply });
+  if (progress.reply !== reply) setUpdateProgress(update, { reply, replyRevision: current.revision });
 
-  const nextMessages = [
-    ...messages,
-    {
-      role: 'assistant',
-      content: reply.trim(),
-      date: new Date().toISOString(),
-      telegramUpdateId: updateId,
-    },
-  ];
-  await saveChat(character, session.chatFile, nextMessages, current.metadata);
+  const saved = await appendChatMessages(st, character, session.chatFile, current, [{
+    role: 'assistant', content: reply.trim(), date: new Date().toISOString(), telegramUpdateId: updateId,
+  }]);
   setUpdateProgress(update, { assistantMessageSaved: true });
-  await deliverGeneratedReply(update, session.chatId, reply.trim());
+  await deliverGeneratedReply(update, session, reply.trim(), saved);
 }
 
 async function retryLastUserMessage(session, from, update) {
@@ -423,49 +457,64 @@ async function retryLastUserMessage(session, from, update) {
   await telegram('sendChatAction', { chat_id: session.chatId, action: 'typing' });
   const character = await st.post('/api/characters/get', { avatar_url: session.characterAvatar });
   session.characterName = character.name;
+  if (await requireWebChat(character, session)) return;
   const current = await fetchChatSafe(character, session.chatFile);
   const updateId = telegramUpdateId(update);
   const existingAssistant = current.messages.find((message) => (
     message.role === 'assistant' && message.telegramUpdateId === updateId
   ));
   if (existingAssistant) {
-    await deliverGeneratedReply(update, session.chatId, existingAssistant.content);
+    await deliverGeneratedReply(update, session, existingAssistant.content, current);
     return;
   }
   const last = current.messages[current.messages.length - 1];
   if (!last || last.role !== 'user') {
-    await sendMessage(session.chatId, '当前聊天最后一条不是用户消息，不需要重试。');
+    await sendMessage(session.chatId, '当前没有待回复的用户消息。要更换已有回答，请发送 /regenerate。');
     return;
   }
 
   const progress = getRuntimeStateUpdateProgress(state, update);
-  const reply = typeof progress.reply === 'string' && progress.reply.trim()
-    ? progress.reply.trim()
-    : await generateAssistantReply(character, current.messages, current.metadata, from);
+  const reply = replyForSnapshot(progress, current.revision)
+    || await generateAssistantReply(character, current.messages, current.metadata, from);
   if (!reply) return;
-  if (progress.reply !== reply) setUpdateProgress(update, { reply });
+  if (progress.reply !== reply) setUpdateProgress(update, { reply, replyRevision: current.revision });
 
-  await saveChat(character, session.chatFile, [
-    ...current.messages,
-    {
-      role: 'assistant',
-      content: reply.trim(),
-      date: new Date().toISOString(),
-      telegramUpdateId: updateId,
-    },
-  ], current.metadata);
+  const saved = await appendChatMessages(st, character, session.chatFile, current, [{
+    role: 'assistant', content: reply.trim(), date: new Date().toISOString(), telegramUpdateId: updateId,
+  }]);
   setUpdateProgress(update, { assistantMessageSaved: true });
-  await deliverGeneratedReply(update, session.chatId, reply.trim());
+  await deliverGeneratedReply(update, session, reply.trim(), saved);
 }
 
-async function deliverGeneratedReply(update, chatId, reply) {
+async function regenerateLastAnswer(session, from, update, callbackData = '') {
+  if (!session.characterAvatar || !session.chatFile) {
+    await sendMessage(session.chatId, '还没有当前聊天，请先选择角色并开始对话。');
+    return;
+  }
+  const character = await st.post('/api/characters/get', { avatar_url: session.characterAvatar });
+  if (await requireWebChat(character, session)) return;
+  const result = await regenerateReply({
+    client: st, character, session, callbackData, updateId: telegramUpdateId(update),
+    progress: getRuntimeStateUpdateProgress(state, update),
+    saveProgress: patch => setUpdateProgress(update, patch),
+    async generate(messages, metadata) {
+      await telegram('sendChatAction', { chat_id: session.chatId, action: 'typing' });
+      return generateAssistantReply(character, messages, metadata, from, '/regenerate');
+    },
+  });
+  if (result) await deliverGeneratedReply(update, session, result.reply, result.snapshot);
+}
+
+async function deliverGeneratedReply(update, session, reply, snapshot) {
   const progress = getRuntimeStateUpdateProgress(state, update);
   if (progress.replyDelivered) return;
-  await sendLongMessage(chatId, reply);
+  const keyboard = snapshot.messages.at(-1)?.telegramUpdateId === telegramUpdateId(update)
+    ? regenerationKeyboard(session, snapshot.revision) : undefined;
+  await sendLongMessage(session.chatId, telegramText(reply) || '这条回复只有交互界面内容，请发送 /web 在网页中查看。', keyboard);
   setUpdateProgress(update, { replyDelivered: true });
 }
 
-async function generateAssistantReply(character, messages, metadata, from) {
+async function generateAssistantReply(character, messages, metadata, from, retryCommand = '/retry') {
   try {
     const generationConfig = await loadAibarGenerationConfig(metadata);
     const payload = buildGeneratePayload(
@@ -478,12 +527,12 @@ async function generateAssistantReply(character, messages, metadata, from) {
     );
     const reply = await generateReply(payload);
     if (!reply.trim()) {
-      await sendMessage(from.id, '模型没有返回内容。可以发送 /retry 重试。');
+      await sendMessage(from.id, `模型没有返回内容。可以发送 ${retryCommand} 重试。`);
       return '';
     }
     return reply.trim();
   } catch (error) {
-    await sendMessage(from.id, `模型生成失败：${error?.message || error}\n请检查积分余额或联系管理员，然后发送 /retry 重试。`);
+    await sendMessage(from.id, `模型生成失败：${error?.message || error}\n请检查积分余额或联系管理员，然后发送 ${retryCommand} 重试。`);
     return '';
   }
 }
@@ -554,72 +603,34 @@ async function generateReply(payload) {
 }
 
 async function fetchChatSafe(character, fileName) {
-  const data = await st.post('/api/chats/get', {
-    ch_name: character.name,
-    file_name: fileName,
-    avatar_url: character.avatar,
-    strict: true,
-  });
-  const arr = Array.isArray(data) ? data : [];
-  const header = arr.find((item) => item?.chat_metadata);
-  return {
-    metadata: {
-      simple_ui: true,
-      ...(header?.chat_metadata || {}),
-    },
-    messages: arr
-      .filter((item) => item && !item.chat_metadata && item.mes)
-      .map((item) => ({
-        role: item.is_user || item.role === 'user' ? 'user' : 'assistant',
-        content: item.mes || '',
-        date: item.send_date || item.date || new Date().toISOString(),
-        telegramUpdateId: Number.isSafeInteger(Number(item.extra?.aibar?.telegramUpdateId))
-          ? Number(item.extra.aibar.telegramUpdateId)
-          : null,
-      })),
-  };
-}
-
-async function saveChat(character, fileName, messages, metadata = {}) {
-  const chatHeader = {
-    chat_metadata: {
-      simple_ui: true,
-      ...(metadata || {}),
-    },
-    user_name: 'Telegram',
-    character_name: character.name,
-  };
-  await st.post('/api/chats/save', {
-    ch_name: character.name,
-    file_name: fileName,
-    avatar_url: character.avatar,
-    chat: [chatHeader, ...messages.map((message) => ({
-      name: message.role === 'user' ? 'Telegram' : character.name,
-      is_user: message.role === 'user',
-      send_date: message.date || new Date().toISOString(),
-      mes: message.content,
-      extra: {
-        aibar: {
-          ...(Number.isSafeInteger(Number(message.telegramUpdateId))
-            ? { telegramUpdateId: Number(message.telegramUpdateId) }
-            : {}),
-        },
-      },
-      swipes: [],
-    }))],
-    force: true,
-  });
+  return readChatSnapshot(st, character, fileName);
 }
 
 async function saveNewChat(character, fileName, telegramUserId) {
-  await saveChat(character, fileName, [], {
-    simple_ui: true,
-    aibar: {
-      kind: 'telegram_session',
-      telegramUserId,
-      createdAt: new Date().toISOString(),
-    },
-  });
+  const snapshot = await fetchChatSafe(character, fileName);
+  if (snapshot.records.length) throw new ChatConflictError();
+  const greeting = String(character.data?.first_mes || character.first_mes || '')
+    .replace(/\{\{char\}\}/gi, character.name).replace(/\{\{user\}\}/gi, 'Telegram');
+  await appendChatMessages(st, character, fileName, snapshot,
+    greeting ? [{ role: 'assistant', content: greeting }] : [], {
+      aibar: { kind: 'telegram_session', telegramUserId, createdAt: new Date().toISOString() },
+    });
+  return greeting;
+}
+
+async function requireWebChat(character, session) {
+  const analysis = analyzeTelegramCard(character);
+  if (!analysis.requiresWeb) return false;
+  const presentation = webChatMessage(character, session, config, analysis);
+  await sendMessage(session.chatId, presentation.text, presentation.reply_markup);
+  return true;
+}
+
+async function openWebChat(session) {
+  if (!session.characterAvatar) return sendMessage(session.chatId, '请先用 /characters 和 /use 选择角色。');
+  const character = await st.post('/api/characters/get', { avatar_url: session.characterAvatar });
+  const presentation = webChatMessage(character, session, config);
+  await sendMessage(session.chatId, presentation.text, presentation.reply_markup);
 }
 
 async function fetchCharacterChatEntries(character) {
@@ -678,7 +689,7 @@ function formatChatEntryLines(entries) {
     const character = entry.characterName ? ` · ${entry.characterName}` : '';
     const count = entry.itemCount ? ` · ${entry.itemCount} 条` : '';
     const time = formatEntryTime(entry.lastMessageAt);
-    const preview = entry.message ? `\n   ${compactText(entry.message, 90)}` : '';
+    const preview = entry.message ? `\n   ${compactText(telegramText(entry.message) || '交互内容', 90)}` : '';
     return `${index + 1}. ${title}${character}${count}${time ? ` · ${time}` : ''}${preview}`;
   });
 }
@@ -746,7 +757,7 @@ async function setDefaultCharacterChat(avatar, fileName) {
 // 提示词拼装的 Node 端实现：与 web/src/lib/buildPayload.ts（浏览器端，无法共享包）
 // 平行存在。调整系统提示词结构、字段注入顺序时必须同步修改两边。
 function buildGeneratePayload(profile, character, sourceMessages, userName, metadata = {}, preset = null) {  const recentMessages = sourceMessages.slice(-24).map((message) => ({
-    role: message.role === 'assistant' ? 'assistant' : 'user',
+    role: message.role === 'system' ? 'system' : message.role === 'assistant' ? 'assistant' : 'user',
     content: message.content,
   }));
   const messages = [
@@ -824,18 +835,19 @@ function telegramUserName(from) {
   return [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || 'Telegram';
 }
 
-async function sendMessage(chatId, text) {
+async function sendMessage(chatId, text, replyMarkup) {
   await telegram('sendMessage', {
     chat_id: chatId,
     text: String(text).slice(0, 4096),
     disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
   });
 }
 
-async function sendLongMessage(chatId, text) {
+async function sendLongMessage(chatId, text, replyMarkup) {
   const chunks = chunkText(text, 3900);
-  for (const chunk of chunks) {
-    await sendMessage(chatId, chunk);
+  for (const [index, chunk] of chunks.entries()) {
+    await sendMessage(chatId, chunk, index === chunks.length - 1 ? replyMarkup : undefined);
   }
 }
 
@@ -947,7 +959,7 @@ function isRuntimeUpdateProcessed(update) {
 }
 
 function runtimeUpdateKeys(update, index) {
-  const userId = update?.message?.from?.id;
+  const userId = updateActor(update)?.id;
   if (userId === undefined || userId === null) return [`update:${update?.update_id ?? index}`];
   const normalizedUserId = String(userId);
   const keys = [`user:${normalizedUserId}`];
@@ -1011,7 +1023,7 @@ async function pollingLoop(signal) {
         `Update ${update?.update_id} failed ${attempt} times; giving up and skipping it:`,
         polling.lastError,
       );
-      const chatId = update?.message?.chat?.id;
+      const chatId = updateChat(update)?.id;
       if (chatId === undefined || chatId === null) return;
       try {
         await sendMessage(chatId, '这条消息处理失败了（已重试多次），已跳过。请稍后再发一次。');
@@ -1058,7 +1070,7 @@ async function pollingLoop(signal) {
         offset: state.fetchOffset,
         limit,
         timeout: config.pollTimeoutSeconds,
-        allowed_updates: ['message'],
+        allowed_updates: ['message', 'callback_query'],
       }, { signal: controller.signal });
       const accepted = persistFetchedUpdates(updates);
       pipeline.enqueue(accepted);
@@ -1207,6 +1219,7 @@ function configUpdatesFromBody(body) {
   } else if (typeof body.stUserPassword === 'string' && body.stUserPassword) {
     updates.ST_USER_PASSWORD = body.stUserPassword;
   }
+  if (typeof body.publicUrl === 'string') updates.AIBAR_PUBLIC_URL = normalizePublicUrl(body.publicUrl);
   if (typeof body.modelProfileId === 'string') {
     updates.AIBAR_MODEL_PROFILE_ID = body.modelProfileId.trim();
   }
@@ -1298,6 +1311,7 @@ function buildStatus() {
       tokenPreview: maskToken(config.token),
       allowedUserIds: [...config.allowedUserIds],
       stBaseUrl: config.stBaseUrl,
+      publicUrl: config.publicUrl,
       stUserHandle: config.stUserHandle,
       stPasswordConfigured: Boolean(config.stUserPassword),
       modelProfileId: config.modelProfileId,
@@ -1385,6 +1399,7 @@ function loadConfig() {
     token: String(env.TELEGRAM_BOT_TOKEN || '').trim(),
     allowedUserIds: setFromCsv(env.TELEGRAM_ALLOWED_USER_IDS || ''),
     stBaseUrl: normalizeBaseUrl(env.ST_BASE_URL || 'http://127.0.0.1:8001'),
+    publicUrl: normalizePublicUrl(env.AIBAR_PUBLIC_URL || ''),
     stUserHandle: String(env.ST_USER_HANDLE || '').trim(),
     stUserPassword: String(env.ST_USER_PASSWORD || ''),
     modelProfileId: String(env.AIBAR_MODEL_PROFILE_ID || '').trim(),

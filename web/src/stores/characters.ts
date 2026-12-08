@@ -2,8 +2,10 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Character } from '@/api/types'
 import { getApiErrorMessage } from '@/api/client'
+import { uniqueBrowseCharacters } from '@/lib/browseCharacters'
 import {
   fetchCharacters,
+  fetchCharacter,
   toggleFavorite as toggleFavoriteApi,
   mergeAttributes,
 } from '@/api/characters'
@@ -14,8 +16,28 @@ export const useCharactersStore = defineStore('characters', () => {
   const error = ref('')
   let requestVersion = 0
   let loadPromise: Promise<void> | null = null
+  let accountVersion = 0
+  const fullRequests = new Map<string, Promise<Character>>()
 
   const characters = computed(() => list.value)
+  const browseCharacters = computed(() => uniqueBrowseCharacters(list.value))
+
+  async function ensureFullCharacter(avatar: string): Promise<Character> {
+    const current = findCharacter(avatar)
+    if (current && !current.shallow && current.data && current.json_data) return current
+    const pending = fullRequests.get(avatar)
+    if (pending) return pending
+    const version = accountVersion
+    const promise = fetchCharacter(avatar).then(character => {
+      if (version !== accountVersion) throw new Error('Account changed')
+      upsertCharacter(character)
+      return character
+    }).finally(() => {
+      if (fullRequests.get(avatar) === promise) fullRequests.delete(avatar)
+    })
+    fullRequests.set(avatar, promise)
+    return promise
+  }
 
   function findCharacter(avatar: string): Character | undefined {
     return list.value.find((c) => c.avatar === avatar)
@@ -72,11 +94,13 @@ export const useCharactersStore = defineStore('characters', () => {
     if (version !== requestVersion) return
     const idx = list.value.findIndex((c) => c.avatar === character.avatar)
     if (idx !== -1) {
-      list.value[idx] = { ...list.value[idx], tags }
+      list.value[idx] = { ...list.value[idx], tags, content_hash: undefined }
     }
   }
 
   function reset() {
+    accountVersion += 1
+    fullRequests.clear()
     requestVersion += 1
     loadPromise = null
     list.value = []
@@ -89,6 +113,8 @@ export const useCharactersStore = defineStore('characters', () => {
     loading,
     error,
     characters,
+    browseCharacters,
+    ensureFullCharacter,
     findCharacter,
     upsertCharacter,
     load,

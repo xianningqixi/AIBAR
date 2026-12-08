@@ -17,7 +17,7 @@ defineEmits<{ back: []; toggleSidebar: []; toggleModelPicker: []; openSettings: 
       <button class="icon-button" aria-label="返回" title="返回探索" @click="$emit('back')">
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="m14 6-6 6 6 6" /></svg>
       </button>
-      <ResourceCover :src="characterCover(character.avatar)" :title="character.name" eager class="h-10 w-10 shrink-0 rounded-xl" />
+      <ResourceCover :src="characterCover(character.avatar, 'avatar')" :title="character.name" eager class="h-10 w-10 shrink-0 rounded-xl" />
       <div class="min-w-0 flex-1">
         <h1 class="truncate text-base font-semibold">{{ character.name }}</h1>
         <button class="flex max-w-full items-center gap-1 py-1 text-xs text-ink-muted transition-colors hover:text-brand-300" :title="`切换模型：${modelDisplay}`" aria-label="选择聊天模型" aria-haspopup="dialog" :aria-expanded="modelOpen" @click="$emit('toggleModelPicker')">

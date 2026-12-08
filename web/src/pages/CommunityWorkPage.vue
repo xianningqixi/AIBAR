@@ -35,12 +35,14 @@ import { getApiErrorMessage } from '@/api/client'
 import type { Character, CharacterStartSelection } from '@/api/types'
 import { analyzeCharacterRuntime, type CharacterRuntimeAnalysis } from '@/lib/characterRuntime'
 import { launchStCompatibility } from '@/lib/stCompatibility'
+import { useModelProfilesStore } from '@/stores/modelProfiles'
 
 const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 const chars = useCharactersStore()
 const mods = useModsStore()
+const models = useModelProfilesStore()
 const ui = useUiStore()
 const work = ref<CommunityWorkDetail | null>(null)
 const loading = ref(false)
@@ -326,7 +328,10 @@ async function confirmCompatibilityLaunch() {
       console.warn('Community compatibility launch tracking failed', error)
     }
     if (!accountIsCurrent()) return
-    await launchStCompatibility(pending.character, { chat: chatId })
+    await models.load()
+    const modelId = models.activeProfile.id
+    if (!modelId) throw new Error('暂无可用共享模型，请联系管理员配置模型')
+    await launchStCompatibility(pending.character, { chat: chatId, modelId })
   } catch (error: unknown) {
     if (!accountIsCurrent()) return
     starting.value = false

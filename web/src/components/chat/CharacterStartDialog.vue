@@ -8,6 +8,7 @@ import {
 } from '@/lib/storyFromCharacter'
 import type { Character, CharacterStartSelection } from '@/api/types'
 import ResourceCover from '@/components/ui/ResourceCover.vue'
+import { characterCover, getCharacterBrowseSummary } from '@/lib/characterMeta'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
@@ -34,7 +35,6 @@ const selectedGreetingIndex = ref(0)
 const selectedPersonaId = ref(CUSTOM_PERSONA_ID)
 const playerName = ref('User')
 const playerDescription = ref('')
-const backgroundExpanded = ref(false)
 const nameInput = ref<InstanceType<typeof AppInput> | null>(null)
 let initializeEpoch = 0
 
@@ -46,34 +46,14 @@ const interactiveGreeting = computed(() => (
 const selectedGreetingPreview = computed(() => replaceGreetingPlaceholders(
   characterGreetingPreview(props.character, selectedGreetingSource.value),
 ))
-const avatarUrl = computed(() => {
-  const avatar = props.character?.avatar
-  if (!avatar || avatar === 'none') return ''
-  return `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}`
-})
+const avatarUrl = computed(() => characterCover(props.character?.avatar))
 
 function replaceGreetingPlaceholders(greeting: string) {
   return greeting
     .replace(/\{\{char\}\}/gi, props.character?.name || '角色')
     .replace(/\{\{user\}\}/gi, playerName.value.trim() || 'User')
 }
-const background = computed(() => {
-  const character = props.character
-  const explicitScenario = (character?.data?.scenario || character?.scenario || '').trim()
-  const description = (character?.data?.description || character?.description || '').trim()
-  const embeddedScenario = description.match(
-    /(?:^|[;[\n])\s*(?:scenario|场景|背景)\s*[:=：]\s*([^\]\n]+)/i,
-  )?.[1]?.trim()
-  const source = explicitScenario || embeddedScenario || description
-  return source
-    .replace(/\{\{char\}\}/gi, character?.name || '角色')
-    .replace(/\{\{user\}\}/gi, playerName.value.trim() || 'User')
-})
-
-const backgroundShort = computed(() => {
-  const text = background.value
-  return text.length > 180 ? `${text.slice(0, 177).trimEnd()}...` : text
-})
+const background = computed(() => props.character ? getCharacterBrowseSummary(props.character) : '')
 
 function applyPersona(id: string) {
   selectedPersonaId.value = id
@@ -91,7 +71,6 @@ async function initialize() {
   selectedGreetingIndex.value = 0
   playerName.value = 'User'
   playerDescription.value = ''
-  backgroundExpanded.value = false
   const personaId = personas.activePersonaId || personas.personas[0]?.id || CUSTOM_PERSONA_ID
   applyPersona(personaId)
   await nextTick()
@@ -142,17 +121,11 @@ watch(
         </div>
 
         <div v-if="background" class="rounded-xl bg-surface-sunken p-3 ring-1 ring-border-subtle">
-          <p class="text-xs font-semibold text-ink-muted">背景设定</p>
+          <p class="text-xs font-semibold text-ink-muted">故事介绍</p>
           <p class="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-ink-secondary">
-            {{ backgroundExpanded ? background : backgroundShort }}
+            {{ background }}
           </p>
-          <button
-            v-if="background.length > 180"
-            class="mt-1.5 text-xs text-brand-300 hover:text-brand-200"
-            @click="backgroundExpanded = !backgroundExpanded"
-          >
-            {{ backgroundExpanded ? '收起' : '展开' }}
-          </button>
+
         </div>
       </div>
 
