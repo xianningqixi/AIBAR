@@ -216,3 +216,27 @@ test('MCP, authentication, quota and CLI failures receive fixed diagnostics', as
         assert.doesNotMatch(state.calls.workflows[0].message, /secret/);
     }
 });
+
+test('worker spawn strips unrelated host secrets from env and rejects unsafe job ids', async () => {
+    const previousSecret = process.env.UNRELATED_HOST_SECRET;
+    const previousDiscordToken = process.env.AIBAR_DISCORD_SERVICE_TOKEN;
+    process.env.UNRELATED_HOST_SECRET = 'top-secret-host-key';
+    process.env.AIBAR_DISCORD_SERVICE_TOKEN = 'a'.repeat(64);
+    try {
+        const state = fixture();
+        await assert.rejects(
+            state.launcher.launch('bad job\nid', 'sync'),
+            /Invalid job id/,
+        );
+        await state.launcher.launch('manual-20260807090000000', 'sync');
+        const spawnedEnv = state.calls.spawns[0].options.env;
+        assert.equal(spawnedEnv.UNRELATED_HOST_SECRET, undefined);
+        assert.equal(spawnedEnv.AIBAR_DISCORD_SERVICE_TOKEN, 'a'.repeat(64));
+        state.child.emit('close', 0, null);
+    } finally {
+        if (previousSecret === undefined) delete process.env.UNRELATED_HOST_SECRET;
+        else process.env.UNRELATED_HOST_SECRET = previousSecret;
+        if (previousDiscordToken === undefined) delete process.env.AIBAR_DISCORD_SERVICE_TOKEN;
+        else process.env.AIBAR_DISCORD_SERVICE_TOKEN = previousDiscordToken;
+    }
+});

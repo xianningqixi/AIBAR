@@ -4,6 +4,28 @@ import os from 'node:os';
 import { provenanceAuthorizationPrompt } from './provenance.js';
 
 const PHASES = new Set(['sync', 'import']);
+const SAFE_JOB_ID_PATTERN = /^[A-Za-z0-9._-]{1,80}$/;
+const WORKER_ENV_EXACT_KEYS = new Set([
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP',
+    'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'COLORTERM', 'NO_COLOR',
+    'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
+    'SYSTEMROOT', 'COMSPEC', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+    'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+]);
+const WORKER_ENV_PREFIXES = ['AIBAR_DISCORD_', 'CODEX_', 'OPENAI_', 'XDG_'];
+
+function buildWorkerEnv(sourceEnv = process.env) {
+    const filtered = {};
+    for (const [key, value] of Object.entries(sourceEnv)) {
+        if (typeof value !== 'string') continue;
+        if (WORKER_ENV_EXACT_KEYS.has(key) || WORKER_ENV_PREFIXES.some(prefix => key.startsWith(prefix))) {
+            filtered[key] = value;
+        }
+    }
+    return filtered;
+}
 
 // stderr 可能包含模型输出、凭据和短期下载链接；只保留固定诊断文案。
 function workerDiagnostics() {
@@ -125,6 +147,9 @@ export class CodexWorkerLauncher extends EventEmitter {
 
     async launch(jobId, phase) {
         if (!PHASES.has(phase)) throw new Error('Unknown worker phase');
+        if (typeof jobId !== 'string' || !SAFE_JOB_ID_PATTERN.test(jobId)) {
+            throw workerError('Invalid job id', 400);
+        }
         this.assertAvailable();
 
         const args = [
@@ -141,7 +166,7 @@ export class CodexWorkerLauncher extends EventEmitter {
         try {
             child = this.spawnProcess(this.codexCommand, args, {
                 cwd: this.workspaceDirectory,
-                env: process.env,
+                env: buildWorkerEnv(process.env),
                 shell: false,
                 stdio: ['pipe', 'ignore', 'pipe'],
                 windowsHide: true,

@@ -30,7 +30,6 @@ import { confirmDialog, promptDialog } from '@/composables/useDialog'
 import { useStCompatibilityGate } from '@/composables/useStCompatibilityGate'
 import { analyzeCharacterRuntime } from '@/lib/characterRuntime'
 import { testConnection } from '@/api/generate'
-import { fetchCharacter } from '@/api/characters'
 import { useChatFilesStore } from '@/stores/chatFiles'
 import { getChatDraftKey } from '@/lib/accountStorage'
 import { getProviderLabel } from '@/lib/providers'
@@ -89,11 +88,16 @@ const modelTestResults = ref<Record<string, ModelTestResult>>({})
 const routeAvatar = computed(() => (route.params.avatar as string) || '')
 const routeChatFile = computed(() => (route.query.chat as string) || '')
 
-// 流式内容在页面层节流：否则每个 token 都会让本页与整个消息列表重渲染一次。
+// 流式内容在页面层 64ms (~15fps) 节流：既消除逐 token 重绘开销，又比旧版 150ms 顺滑一倍以上。
 const throttledStreamingContent = refThrottled(
   computed(() => chat.streamingContent),
-  150,
+  64,
 )
+const throttledStreamingReasoning = refThrottled(
+  computed(() => chat.streamingReasoning),
+  64,
+)
+let initSeq = 0
 
 // 未发送的草稿按账号+角色落到 localStorage，刷新或会话过期后不丢字。
 const draftStorageKey = computed(() => getChatDraftKey(session.user?.handle || '', routeAvatar.value))
@@ -114,31 +118,44 @@ watch(inputDraft, (value) => {
 })
 
 async function initChat() {
+  const seq = ++initSeq
   const avatar = routeAvatar.value
+  const requestedChatFile = routeChatFile.value
   compatibilityRequired.value = false
   resetCompatibilityGate()
+  // 切换路由时立即中断前一个会话的在途流式生成与记忆整理，防止晚到请求错写新文件或复活旧文件。
+  chat.reset()
   character.value = chars.findCharacter(avatar) || null
+  let fetched: Character
   try {
-    character.value = await fetchCharacter(avatar)
-    chars.upsertCharacter(character.value)
+    // 复用浏览页悬停预取或已加载的完整角色对象，命中缓存时 0ms 完成，并并行等待模型/预设就绪。
+    const [fullChar] = await Promise.all([
+      chars.ensureFullCharacter(avatar),
+      models.load().catch(() => undefined),
+      presets.load().catch(() => undefined),
+    ])
+    if (seq !== initSeq) return
+    fetched = fullChar
+    character.value = fetched
   } catch (error: unknown) {
+    if (seq !== initSeq) return
     ui.addToast(`角色加载失败：${getApiErrorMessage(error)}`, 'error')
     router.push('/browse')
     return
   }
-  if (!character.value) {
+  if (!fetched) {
     ui.addToast('角色未找到', 'error')
     router.push('/browse')
     return
   }
-  const analysis = analyzeCharacterRuntime(character.value)
+  const analysis = analyzeCharacterRuntime(fetched)
   if (analysis.requiresCompatibility) {
-    chat.reset()
     compatibilityRequired.value = true
-    showCompatibilityGate(character.value, analysis, routeChatFile.value || character.value.chat)
+    showCompatibilityGate(fetched, analysis, requestedChatFile || fetched.chat)
     return
   }
-  await chat.loadChat(character.value, routeChatFile.value)
+  await chat.loadChat(fetched, requestedChatFile)
+  if (seq !== initSeq) return
   // 聊天记录列表只服务于历史抽屉，不阻塞主对话渲染
   void loadChatList()
 }
@@ -196,19 +213,26 @@ async function makeDefault(entry: ChatEntry) {
 
 async function renameEntry(entry: ChatEntry) {
   if (!character.value || !entry.file_name) return
+  const isActive = chat.currentChatFile === entry.file_name.replace(/\.jsonl$/i, '')
+  if (isActive && chat.isStreaming) {
+    ui.addToast('请先停止当前回复生成再重命名聊天', 'warning')
+    return
+  }
   const next = await promptDialog({ title: '新的聊天名称', defaultValue: entry.file_id || entry.file_name.replace(/\.jsonl$/i, '') })
   if (!next?.trim()) return
   const renamed = await chatFiles.rename(character.value, entry, next)
-  if (renamed && chat.currentChatFile === entry.file_name.replace(/\.jsonl$/i, '')) {
+  if (renamed && isActive) {
     openChat(next.trim())
   }
 }
 
 async function deleteEntry(entry: ChatEntry) {
   if (!character.value || !entry.file_name) return
+  const isActive = chat.currentChatFile === entry.file_name.replace(/\.jsonl$/i, '')
   if (!await confirmDialog({ title: '删除聊天', message: `删除聊天「${entry.file_id || entry.file_name}」？`, danger: true, confirmText: '删除' })) return
+  if (isActive) chat.reset()
   const removed = await chatFiles.remove(character.value, entry)
-  if (removed && chat.currentChatFile === entry.file_name.replace(/\.jsonl$/i, '')) {
+  if (removed && isActive && character.value) {
     router.push(`/chat/${encodeURIComponent(character.value.avatar)}`)
   }
 }
@@ -385,20 +409,21 @@ function handleGlobalKeydown(e: KeyboardEvent) {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
-  // 设置加载与聊天初始化互不依赖，并行执行缩短进入聊天的等待。
+  // 设置加载与聊天初始化互不依赖，并行执行缩短进入聊天的等待；普通用户不请求管理员专属接口。
   await Promise.all([
-    models.loadSecrets(),
     modsStore.load(),
     presets.load(),
     personas.load(),
-    tts.load(),
     imageGen.load(),
+    ...(session.isAdmin ? [models.loadSecrets(), tts.load()] : []),
     initChat(),
   ])
 })
 
 onBeforeUnmount(() => {
+  initSeq += 1
   window.removeEventListener('keydown', handleGlobalKeydown)
+  chat.reset()
 })
 
 watch(() => route.fullPath, initChat)
@@ -535,6 +560,7 @@ watch(() => route.fullPath, initChat)
       :messages="chat.messages"
       :loading="chat.loading"
       :streaming="throttledStreamingContent"
+      :streaming-reasoning="throttledStreamingReasoning"
       :is-streaming="chat.isStreaming"
       :character-avatar="chat.character?.avatar"
       :character-name="chat.character?.name"

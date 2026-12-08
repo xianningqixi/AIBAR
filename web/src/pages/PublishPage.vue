@@ -5,6 +5,7 @@ import { useCharactersStore } from '@/stores/characters'
 import { useModsStore, type ModItem } from '@/stores/mods'
 import { useUiStore } from '@/stores/ui'
 import { useStoriesStore } from '@/stores/stories'
+import { useCommunityCatalogStore } from '@/stores/communityCatalog'
 import { publishCommunityWork, type CommunityWorkType } from '@/api/community'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
@@ -23,6 +24,7 @@ const chars = useCharactersStore()
 const mods = useModsStore()
 const ui = useUiStore()
 const storiesStore = useStoriesStore()
+const catalog = useCommunityCatalogStore()
 const stories = computed(() => storiesStore.stories)
 const loading = ref(false)
 const publishing = ref(false)
@@ -119,6 +121,7 @@ async function submit() {
       tags: parseTags(form.tags),
       versionNote: form.versionNote.trim(),
     })
+    catalog.markStale()
     ui.addToast(workId.value ? `已发布 v${work.versionNumber}` : '作品已发布', 'success')
     router.replace(`/work/${encodeURIComponent(work.id)}`)
   } catch (e: unknown) {

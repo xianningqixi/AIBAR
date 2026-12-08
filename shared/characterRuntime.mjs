@@ -52,17 +52,13 @@ export function analyzeCharacterRuntime(character) {
   const depthPromptText = typeof depthPrompt.prompt === 'string' ? depthPrompt.prompt.trim() : ''
 
   const fullText = serializeForDetection(data)
-  const executableText = [
-    serializeForDetection(extensions.regex_scripts),
-    serializeForDetection(tavernHelper),
-  ].join('\n')
   const hasInteractiveHtml = /<(?:iframe|script|button|form|input|select|textarea|canvas|audio|video)\b/i.test(fullText)
   const hasEventHandler = /\bon[a-z]+\s*=|javascript\s*:/i.test(fullText)
   const hasAdvancedTemplate = /<%[=-]?[\s\S]*?%>/.test(fullText)
   const usesMvu = /(?:^|[^a-z])mvu(?:[^a-z]|$)|stat_data|message_variables/i.test(fullText)
   const usesRemoteCode = (
     /(?:import\s*\(|<script\b[^>]*\bsrc\s*=|https?:\/\/[^\s"']+\.(?:m?js|ts)(?:[?#][^\s"']*)?)/i
-      .test(executableText)
+      .test(fullText)
   )
 
   const capabilities = []
@@ -91,10 +87,17 @@ export function analyzeCharacterRuntime(character) {
     || hasAdvancedTemplate,
   )
 
+  const hasLocalExecutableRisk = Boolean(
+    helperScripts
+    || regexScripts
+    || hasInteractiveHtml
+    || hasEventHandler,
+  )
+
   return {
     runtime: requiresCompatibility ? 'st-compat' : 'aibar',
     requiresCompatibility,
-    risk: usesRemoteCode ? 'remote-code' : helperScripts ? 'local-scripts' : 'content',
+    risk: usesRemoteCode ? 'remote-code' : hasLocalExecutableRisk ? 'local-scripts' : 'content',
     capabilities,
     worldBookEntries,
     regexScripts,

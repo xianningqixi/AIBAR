@@ -55,7 +55,6 @@ const tabs = computed(() => [
   ...(session.isAdmin ? [
     { key: 'model', label: '模型连接', group: '管理员配置' },
     { key: 'tts', label: '语音 (TTS)', group: '管理员配置' },
-    { key: 'telegram', label: 'Telegram Bot', group: '管理员配置' },
   ] : []),
   { key: 'about', label: '关于' },
 ])
@@ -91,19 +90,17 @@ const tabComponents: Record<string, Component> = {
   personas: lazyTab(() => import('@/components/settings/PersonasTab.vue')),
   image: lazyTab(() => import('@/components/settings/ImageTab.vue')),
   tts: lazyTab(() => import('@/components/settings/TtsTab.vue')),
-  telegram: lazyTab(() => import('@/components/settings/TelegramBotTab.vue')),
   about: lazyTab(() => import('@/components/settings/AboutTab.vue')),
 }
 
 onMounted(async () => {
   await Promise.all([
-    models.loadSecrets(),
     presets.load(),
     personas.load(),
     imageGen.load(),
-    ...(session.isAdmin ? [tts.load()] : []),
+    loadImageHistory(),
+    ...(session.isAdmin ? [models.loadSecrets(), tts.load()] : []),
   ])
-  await loadImageHistory()
 })
 
 watch(activeTab, (tab) => {

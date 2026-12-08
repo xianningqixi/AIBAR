@@ -32,7 +32,7 @@ Review 时先看子模块 PR，再看主仓库 PR；合并顺序同上，避免�
 |---|---|---|
 | `web/` | `npm run check` | ESLint（零 warning）→ Vitest → `vue-tsc` 类型检查 + 生产构建 |
 | `SillyTavern/` | `npm run test:aibar` + `npm run lint` | AIBAR 后端扩展回归测试 + ESLint |
-| `telegram-bot/` | `npm run check` | 语法检查 + Node 回归测试 |
+| `discord-import-service/` | `npm run check` | 本地 Discord 导入服务回归测试与语法检查 |
 
 新的纯逻辑（`web/src/lib/`）应带 Vitest 用例，测试文件与源码同目录（`*.test.ts`）。
 
@@ -56,5 +56,4 @@ Review 时先看子模块 PR，再看主仓库 PR；合并顺序同上，避免�
 | [`docs/local-discord-import-service.md`](./docs/local-discord-import-service.md) | 本地 Discord 手动同步/发布服务的契约与所有权边界 |
 | [`docs/aibar-web-app-bridge.md`](./docs/aibar-web-app-bridge.md) | 第三方网页应用桥接协议 |
 | [`docs/PLAN.md`](./docs/PLAN.md) | 原始实施/对照计划（历史背景） |
-| [`telegram-bot/README.md`](./telegram-bot/README.md) | Telegram companion 部署与账号要求 |
 | [`discord-import-service/README.md`](./discord-import-service/README.md) | 本地 Discord 导入服务的使用与命令说明 |

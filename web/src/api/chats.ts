@@ -172,6 +172,13 @@ function mapServerMessage(m: ServerChatMessage): ChatMessage {
   const isUser = m.is_user === true || m.role === 'user'
   const isSystem = m.is_system === true || m.role === 'system'
   const images = Array.isArray(m.extra?.aibar?.images) ? m.extra.aibar.images : []
+  const extraRecord = m.extra && typeof m.extra === 'object' ? m.extra as Record<string, unknown> : undefined
+  const aibarRecord = extraRecord?.aibar && typeof extraRecord.aibar === 'object' ? extraRecord.aibar as Record<string, unknown> : undefined
+  const reasoning = typeof aibarRecord?.reasoning === 'string'
+    ? aibarRecord.reasoning
+    : typeof extraRecord?.reasoning === 'string'
+      ? extraRecord.reasoning
+      : undefined
   return {
     role: isSystem ? 'system' : isUser ? 'user' : 'assistant',
     content: m.mes || '',
@@ -180,6 +187,7 @@ function mapServerMessage(m: ServerChatMessage): ChatMessage {
     swipe_id: m.swipe_id,
     name: m.name,
     images,
+    ...(reasoning ? { reasoning } : {}),
     serverData: { ...m },
   }
 }
@@ -198,6 +206,12 @@ function mapClientMessage(m: ChatMessage, chName: string): Record<string, unknow
     && typeof originalExtra.aibar === 'object'
     && !Array.isArray(originalExtra.aibar)
   ) ? originalExtra.aibar as Record<string, unknown> : {}
+  const nextAibar: Record<string, unknown> = {
+    ...originalAibar,
+    images: m.images || [],
+  }
+  if (m.reasoning) nextAibar.reasoning = m.reasoning
+  else delete nextAibar.reasoning
   return {
     ...original,
     name: m.name || (isUser ? 'User' : chName || 'Character'),
@@ -207,10 +221,7 @@ function mapClientMessage(m: ChatMessage, chName: string): Record<string, unknow
     mes: m.content,
     extra: {
       ...originalExtra,
-      aibar: {
-        ...originalAibar,
-        images: m.images || [],
-      },
+      aibar: nextAibar,
     },
     swipes: m.swipes || [],
     swipe_id: m.swipe_id,

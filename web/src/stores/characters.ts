@@ -75,16 +75,45 @@ export const useCharactersStore = defineStore('characters', () => {
     return promise
   }
 
+  function prefetchCharacter(avatar: string): void {
+    if (!avatar || avatar === 'none') return
+    const current = findCharacter(avatar)
+    if (current && !current.shallow && current.data && current.json_data) return
+    void ensureFullCharacter(avatar).catch(() => undefined)
+  }
+
   async function toggleFav(character: Character) {
     const version = requestVersion
-    const next = await toggleFavoriteApi(character)
-    if (version !== requestVersion) return
     const idx = list.value.findIndex((c) => c.avatar === character.avatar)
+    const previousFav = idx !== -1 ? list.value[idx].fav : character.fav
+    const optimisticNext = previousFav !== 'true'
     if (idx !== -1) {
       list.value[idx] = {
         ...list.value[idx],
-        fav: String(next),
+        fav: String(optimisticNext),
       }
+    }
+    try {
+      const next = await toggleFavoriteApi({ ...character, fav: previousFav })
+      if (version !== requestVersion) return
+      const currentIdx = list.value.findIndex((c) => c.avatar === character.avatar)
+      if (currentIdx !== -1) {
+        list.value[currentIdx] = {
+          ...list.value[currentIdx],
+          fav: String(next),
+        }
+      }
+    } catch (e) {
+      if (version === requestVersion) {
+        const rollbackIdx = list.value.findIndex((c) => c.avatar === character.avatar)
+        if (rollbackIdx !== -1) {
+          list.value[rollbackIdx] = {
+            ...list.value[rollbackIdx],
+            fav: previousFav,
+          }
+        }
+      }
+      throw e
     }
   }
 
@@ -115,6 +144,7 @@ export const useCharactersStore = defineStore('characters', () => {
     characters,
     browseCharacters,
     ensureFullCharacter,
+    prefetchCharacter,
     findCharacter,
     upsertCharacter,
     load,

@@ -5,6 +5,16 @@ import { analyzeCharacterBook } from './characterBook'
 const cache = new Map<string, WorldInfoFile>()
 let cacheGeneration = 0
 const WORLD_INFO_CHAR_BUDGET = 12_000
+const MAX_CUSTOM_REGEX_LENGTH = 256
+const UNSAFE_NESTED_QUANTIFIER_RE = /(\+|\*|\{\d+,?\d*\})\s*\)[\s?]*(\+|\*|\?|\{\d+,?\d*\})/
+const UNSAFE_ALTERNATION_QUANTIFIER_RE = /\([^()]*\|[^()]*\)\s*(?:\+|\*|\{\d+,?\d*\})/
+
+function isSafeCustomRegexPattern(pattern: string): boolean {
+  if (!pattern || pattern.length > MAX_CUSTOM_REGEX_LENGTH) return false
+  if (UNSAFE_NESTED_QUANTIFIER_RE.test(pattern)) return false
+  if (UNSAFE_ALTERNATION_QUANTIFIER_RE.test(pattern)) return false
+  return true
+}
 
 function entryList(file: WorldInfoFile): WorldInfoEntry[] {
   if (Array.isArray(file.entries)) return file.entries
@@ -41,7 +51,7 @@ function matchKey(text: string, key: string, caseSensitive = false): boolean {
   if (/^\/.+\/[a-z]*$/.test(key)) {
     try {
       const m = key.match(/^\/(.+)\/([a-z]*)$/)
-      if (m) {
+      if (m && isSafeCustomRegexPattern(m[1])) {
         const re = new RegExp(m[1], m[2] || (caseSensitive ? '' : 'i'))
         return re.test(text)
       }
@@ -81,9 +91,9 @@ export function buildScanText(character: Character | null, messages: ChatMessage
   const parts: string[] = []
   if (character) {
     parts.push(character.name || '')
-    parts.push(character.description || character.data?.description || '')
-    parts.push(character.personality || character.data?.personality || '')
-    parts.push(character.scenario || character.data?.scenario || '')
+    parts.push(character.data?.description || character.description || '')
+    parts.push(character.data?.personality || character.personality || '')
+    parts.push(character.data?.scenario || character.scenario || '')
   }
   const recent = messages.slice(-scanDepth)
   for (const m of recent) {

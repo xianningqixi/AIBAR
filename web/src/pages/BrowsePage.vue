@@ -43,7 +43,8 @@ const stories = computed(() => storiesStore.stories)
 const recentStore = useRecentChatsStore()
 const chatEntries = computed(() => recentStore.entries)
 const chatsLoading = computed(() => recentStore.loading)
-const loading = ref(true)
+const loading = ref(store.list.length === 0)
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null
 
 function normalizeTab(value: unknown): BrowseTab {
   return value === 'stories' || value === 'chats' ? value : 'characters'
@@ -230,7 +231,32 @@ async function openCharacter(character: Character) {
 }
 
 watch(detailOpen, open => { if (!open) detailRequest += 1 }, { flush: 'sync' })
-onBeforeUnmount(() => { detailRequest += 1 })
+onBeforeUnmount(() => {
+  detailRequest += 1
+  if (prefetchTimer) clearTimeout(prefetchTimer)
+})
+
+function schedulePrefetch(character: Character) {
+  if (prefetchTimer) clearTimeout(prefetchTimer)
+  prefetchTimer = setTimeout(() => {
+    store.prefetchCharacter(character.avatar)
+  }, 120)
+}
+
+function cancelPrefetch() {
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer)
+    prefetchTimer = null
+  }
+}
+
+async function handleToggleFav(character: Character) {
+  try {
+    await store.toggleFav(character)
+  } catch (e: unknown) {
+    ui.addToast(`收藏操作失败：${getApiErrorMessage(e)}`, 'error')
+  }
+}
 
 async function continueCharacterDetails() {
   const character = detailCharacter.value
@@ -447,19 +473,21 @@ function resetFilters() {
   activeCharTags.value = []
 }
 
-async function loadBrowseData() {
-  loading.value = true
-  // 彼此独立的资源同步启动；首屏只等待角色，其他区域有各自的加载/失败反馈。
+async function loadBrowseData(forceRefresh = false) {
+  // 已有内存缓存时走静默刷新（Stale-While-Revalidate），从聊天页返回时 0ms 瞬开不闪骨架屏。
+  loading.value = store.list.length === 0
   void recentStore.load(activeTab.value === 'chats', true)
-  void models.loadSecrets().catch(() => undefined)
+  if (session.isAdmin) {
+    void models.loadSecrets().catch(() => undefined)
+  }
   void storiesStore.load()
   try {
-    await store.load(Boolean(store.error))
+    await store.load(forceRefresh || Boolean(store.error))
   } finally {
     loading.value = false
   }
 }
-onMounted(loadBrowseData)
+onMounted(() => { void loadBrowseData() })
 </script>
 
 <template>
@@ -646,7 +674,7 @@ onMounted(loadBrowseData)
                 :description="store.error"
               >
                 <template #actions>
-                  <AppButton size="md" @click="loadBrowseData">重试</AppButton>
+                  <AppButton size="md" @click="loadBrowseData(true)">重试</AppButton>
                 </template>
               </AppEmpty>
               <AppEmpty
@@ -672,7 +700,18 @@ onMounted(loadBrowseData)
               </AppEmpty>
 
               <div v-else :class="noImage ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3' : 'resource-grid'">
-                <BrowseCharacterCard v-for="(c, index) in filteredCharacters" :key="c.avatar" :character="c" :variant-label="characterVariantLabels.get(c.avatar)" :compact="noImage" :eager="index < 4" @click="openCharacter(c)" />
+                <BrowseCharacterCard
+                  v-for="(c, index) in filteredCharacters"
+                  :key="c.avatar"
+                  :character="c"
+                  :variant-label="characterVariantLabels.get(c.avatar)"
+                  :compact="noImage"
+                  :eager="index < 4"
+                  @click="openCharacter(c)"
+                  @toggle-fav="handleToggleFav"
+                  @prefetch="schedulePrefetch"
+                  @cancel-prefetch="cancelPrefetch"
+                />
               </div>
             </section>
 

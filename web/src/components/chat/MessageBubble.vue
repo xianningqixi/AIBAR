@@ -97,15 +97,7 @@ async function togglePlay() {
   }
 }
 
-function saveEdit(asNew = false) {
-  if (asNew) {
-    // 作为新消息：在当前消息后追加一条用户消息
-    emit('edit', props.index, props.message.content)
-    // 通过事件总线/父组件追加新消息的逻辑在 ChatPage 里处理；这里只发出辅助事件
-    // 实际简化为：如果支持 asNew，需要父组件配合。本阶段暂不支持，只做 UI 提示。
-    ui.addToast('“作为新消息发送”需要父组件配合，当前版本仅支持覆盖原消息', 'info')
-    return
-  }
+function saveEdit() {
   emit('edit', props.index, editContent.value)
   editing.value = false
 }
@@ -196,14 +188,8 @@ function openLightbox(idx: number) {
               取消
             </button>
             <button
-              class="rounded-md bg-brand-gradient px-2.5 py-1 text-xs text-white transition-all hover:brightness-110"
-              @click="saveEdit(true)"
-            >
-              作为新消息
-            </button>
-            <button
               class="rounded-md bg-brand-500 px-2.5 py-1 text-xs text-white shadow-sm transition-all hover:bg-brand-600 active:scale-95"
-              @click="saveEdit(false)"
+              @click="saveEdit()"
             >
               保存
             </button>

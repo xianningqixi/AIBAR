@@ -41,7 +41,7 @@ export function isAuthorizedBearer(headerValue, token) {
     if (!token) return false;
     const provided = /^Bearer\s+(.+)$/i.exec(headerValue || '')?.[1]?.trim();
     if (!provided) return false;
-    const expected = Buffer.from(token, 'utf8');
-    const actual = Buffer.from(provided, 'utf8');
-    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    const expectedDigest = crypto.createHash('sha256').update(token, 'utf8').digest();
+    const actualDigest = crypto.createHash('sha256').update(provided, 'utf8').digest();
+    return crypto.timingSafeEqual(expectedDigest, actualDigest);
 }

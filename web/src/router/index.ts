@@ -63,11 +63,6 @@ const router = createRouter({
       component: () => import('@/pages/AccountPage.vue'),
     },
     {
-      path: '/telegram/chat/:avatar',
-      name: 'telegramChat',
-      component: () => import('@/pages/TelegramChatPage.vue'),
-    },
-    {
       path: '/chat/:avatar',
       name: 'chat',
       component: () => import('@/pages/ChatPage.vue'),

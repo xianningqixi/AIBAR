@@ -252,20 +252,27 @@ const { loading: submitting, run: saveHandler } = useAsyncAction(async () => {
 }, { errorPrefix: '保存失败' })
 
 onMounted(async () => {
-  await Promise.all([
+  if (isEdit.value) loadingStory.value = true
+  const [loadedStory] = await Promise.all([
+    isEdit.value
+      ? getStory(editId.value).catch((error: unknown) => ({ __loadError: error }))
+      : Promise.resolve(null),
     chars.characters.length ? Promise.resolve() : chars.load(),
     mods.load(),
     models.loadSecrets(),
-    imageGen.load(),
+    session.isAdmin ? imageGen.load() : Promise.resolve(),
+    worldInfoStore.load().catch(() => undefined),
   ])
-  await worldInfoStore.load().catch(() => undefined)
   draft.profileId = defaultDraftProfileId()
   if (isEdit.value) {
-    loadingStory.value = true
     try {
-      const existing = await getStory(editId.value)
-      await chars.ensureFullCharacter(existing.characterAvatar)
-      fillFromStory(existing)
+      if (loadedStory && typeof loadedStory === 'object' && '__loadError' in loadedStory) {
+        throw loadedStory.__loadError
+      }
+      if (loadedStory) {
+        await chars.ensureFullCharacter(loadedStory.characterAvatar)
+        fillFromStory(loadedStory)
+      }
     } catch (e: unknown) {
       ui.addToast(`加载故事失败：${getApiErrorMessage(e)}`, 'error')
       router.push('/browse?tab=stories')
@@ -403,7 +410,7 @@ function inheritCharacterCover() {
           </AppFormField>
           <AppFormField label="使用 Profile">
             <AppSelect v-model="draft.profileId">
-              <option v-for="p in models.profiles" :key="p.id" :value="p.id">
+              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
                 {{ p.name }} · {{ p.model }}
               </option>
             </AppSelect>
@@ -608,7 +615,7 @@ function inheritCharacterCover() {
           <AppFormField label="模型配置">
             <AppSelect v-model="modelProfileId">
               <option value="">使用默认模型</option>
-              <option v-for="profile in models.profiles" :key="profile.id" :value="profile.id">
+              <option v-for="profile in models.enabledProfiles" :key="profile.id" :value="profile.id">
                 {{ profile.name }} · {{ profile.model }}
               </option>
             </AppSelect>

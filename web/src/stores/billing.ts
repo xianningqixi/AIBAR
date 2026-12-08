@@ -80,7 +80,10 @@ export const useBillingStore = defineStore('billing', () => {
       const account = await redeemCreditCode(code)
       if (generation !== storeGeneration || requestId !== redeemRequestId) return
       applyAccount(account)
-      await load(true)
+      loaded.value = true
+      void load(true).catch((error) => {
+        console.warn('Refresh point account after redeem failed', error)
+      })
     } finally {
       if (generation === storeGeneration && requestId === redeemRequestId) {
         redeeming.value = false
@@ -92,6 +95,10 @@ export const useBillingStore = defineStore('billing', () => {
     storeGeneration += 1
     loadRequestId += 1
     redeemRequestId += 1
+    if (settledRefreshTimer) {
+      clearTimeout(settledRefreshTimer)
+      settledRefreshTimer = null
+    }
     loadState = null
     balance.value = 0
     held.value = 0

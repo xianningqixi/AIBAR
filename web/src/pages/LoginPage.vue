@@ -16,6 +16,21 @@ const password = ref('')
 const loading = ref(false)
 const error = ref('')
 
+function resolveSafeRedirect(raw: unknown): string {
+  if (typeof raw !== 'string') return '/browse'
+  const candidate = raw.trim()
+  if (
+    !candidate.startsWith('/')
+    || candidate.startsWith('//')
+    || candidate.includes('\\')
+    || Array.from(candidate).some((ch) => ch.charCodeAt(0) <= 0x1f)
+    || /^\/(?:login|register)(?:[/?#]|$)/i.test(candidate)
+  ) {
+    return '/browse'
+  }
+  return candidate
+}
+
 async function submit() {
   if (!handle.value.trim()) {
     error.value = '请输入账号'
@@ -25,8 +40,7 @@ async function submit() {
   error.value = ''
   try {
     await session.login(handle.value.trim(), password.value)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/browse'
-    await router.replace(redirect)
+    await router.replace(resolveSafeRedirect(route.query.redirect))
   } catch (e: unknown) {
     error.value = e instanceof ApiError && e.status === 429 ? '尝试次数过多，请稍后再试' : '账号或密码不正确，或账号尚未通过审核'
   } finally {

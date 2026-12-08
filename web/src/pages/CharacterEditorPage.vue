@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { createCharacter, editCharacter, editCharacterAvatar, fetchCharacter } from '@/api/characters'
 import { useCharactersStore } from '@/stores/characters'
@@ -57,7 +57,16 @@ const uploadedAvatarFile = ref<File | null>(null)
 const applyingAvatar = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
 
-const uploadedAvatarUrl = computed(() => uploadedAvatarFile.value ? URL.createObjectURL(uploadedAvatarFile.value) : '')
+const uploadedAvatarUrl = ref('')
+watch(uploadedAvatarFile, (file) => {
+  if (uploadedAvatarUrl.value) {
+    URL.revokeObjectURL(uploadedAvatarUrl.value)
+    uploadedAvatarUrl.value = ''
+  }
+  if (file) {
+    uploadedAvatarUrl.value = URL.createObjectURL(file)
+  }
+})
 
 const editorSections = [
   { id: 'draft-card', label: 'AI 起草' },
@@ -354,18 +363,28 @@ async function runTest() {
 }
 
 onMounted(async () => {
-  await worldInfoStore.load().catch(() => undefined)
-  await models.loadSecrets()
-  await imageGen.load()
+  if (isEdit.value) loading.value = true
+  const [, , , loadedCharacter] = await Promise.all([
+    worldInfoStore.load().catch(() => undefined),
+    models.loadSecrets(),
+    session.isAdmin ? imageGen.load() : Promise.resolve(),
+    isEdit.value
+      ? fetchCharacter(avatar.value).catch((error: unknown) => ({ __loadError: error }))
+      : Promise.resolve(null),
+  ])
   draft.profileId = defaultDraftProfileId()
   test.profileId = defaultDraftProfileId()
   if (isEdit.value) {
-    loading.value = true
     try {
-      original.value = await fetchCharacter(avatar.value)
-      fillForm(original.value)
-      markFormSaved()
-      test.world = form.world
+      if (loadedCharacter && typeof loadedCharacter === 'object' && '__loadError' in loadedCharacter) {
+        throw loadedCharacter.__loadError
+      }
+      if (loadedCharacter) {
+        original.value = loadedCharacter
+        fillForm(original.value)
+        markFormSaved()
+        test.world = form.world
+      }
     } catch (e: unknown) {
       ui.addToast(`角色读取失败：${getApiErrorMessage(e)}`, 'error')
       router.push('/characters')
@@ -385,6 +404,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (uploadedAvatarUrl.value) {
+    URL.revokeObjectURL(uploadedAvatarUrl.value)
+    uploadedAvatarUrl.value = ''
+  }
   sectionObserver?.disconnect()
   sectionObserver = null
 })
@@ -466,7 +489,7 @@ onBeforeUnmount(() => {
           </AppFormField>
           <AppFormField label="使用 Profile">
             <AppSelect v-model="draft.profileId">
-              <option v-for="p in models.profiles" :key="p.id" :value="p.id">
+              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
                 {{ p.name }} · {{ p.model }}
               </option>
             </AppSelect>
@@ -664,7 +687,7 @@ onBeforeUnmount(() => {
             <div class="grid gap-3 md:grid-cols-2">
               <AppFormField label="使用 Profile">
                 <AppSelect v-model="test.profileId">
-                  <option v-for="p in models.profiles" :key="p.id" :value="p.id">
+                  <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
                     {{ p.name }} · {{ p.model }}
                   </option>
                 </AppSelect>

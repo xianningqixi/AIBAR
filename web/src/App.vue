@@ -18,11 +18,7 @@ import { useWorldInfoStore } from '@/stores/worldInfo'
 import { useChatFilesStore } from '@/stores/chatFiles'
 import { useRecentChatsStore } from '@/stores/recentChats'
 import { useCommunityCatalogStore } from '@/stores/communityCatalog'
-import {
-  clearLegacyDiscordImportQueue,
-  clearLegacyTelegramBotAdminToken,
-  clearStoredTelegramBotAdminToken,
-} from '@/lib/accountStorage'
+import { clearLegacyDiscordImportQueue } from '@/lib/accountStorage'
 import { clearWorldInfoCache } from '@/lib/worldInfoMatch'
 import AppToast from './components/ui/AppToast.vue'
 import AppDialogHost from './components/ui/AppDialogHost.vue'
@@ -50,8 +46,6 @@ watch(
   [() => session.user?.handle || '', () => session.isAdmin],
   ([handle, isAdmin]) => {
     clearLegacyDiscordImportQueue()
-    clearLegacyTelegramBotAdminToken()
-    if (handle && !isAdmin) clearStoredTelegramBotAdminToken(handle)
     clearWorldInfoCache()
     invalidateSettingsCache()
     characters.reset()

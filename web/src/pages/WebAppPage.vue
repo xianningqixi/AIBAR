@@ -70,7 +70,11 @@ const launchHost = computed(() => {
   }
 })
 const storageKey = computed(() => getWebAppStorageKey(accountHandle.value, card.value?.threadId || ''))
-const sandbox = computed(() => runtime.value === 'standalone'
+// 第三方独立网页同样不得被授予宿主同源特权；若目标与当前站点同源则拒绝附加 allow-same-origin
+const isSameAsHostOrigin = computed(() =>
+  Boolean(launchOrigin.value && typeof window !== 'undefined' && launchOrigin.value === window.location.origin),
+)
+const sandbox = computed(() => (runtime.value === 'standalone' && !isSameAsHostOrigin.value)
   ? 'allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock allow-presentation'
   : 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-presentation')
 // aibar-bridge 的 sandbox 不含 allow-same-origin，iframe 是 opaque origin：
@@ -253,8 +257,11 @@ async function handleBridgeRequest(request: WebAppBridgeRequest) {
   }
 }
 
+let frameLoadCount = 0
+const bridgeNavigationBlocked = ref(false)
+
 function onMessage(event: MessageEvent) {
-  if (!started.value || event.source !== iframe.value?.contentWindow) return
+  if (!started.value || bridgeNavigationBlocked.value || event.source !== iframe.value?.contentWindow) return
   // 除 source 外再校验 origin：iframe 内部跳转到其他站点后发来的消息直接丢弃
   if (!expectedFrameOrigin.value || event.origin !== expectedFrameOrigin.value) return
   let requestId = ''
@@ -280,8 +287,14 @@ function onMessage(event: MessageEvent) {
 
 async function startApp() {
   if (!card.value || !launchUrl.value) return
+  if (isSameAsHostOrigin.value) {
+    pageError.value = '安全限制：不允许在应用容器中加载与当前 AIBAR 同源的页面'
+    return
+  }
   pageError.value = ''
   bridgeConnected.value = false
+  bridgeNavigationBlocked.value = false
+  frameLoadCount = 0
   bridgeCalls.value = 0
   loading.value = true
   started.value = true
@@ -303,6 +316,17 @@ async function startApp() {
 function onFrameLoad() {
   loading.value = false
   if (runtime.value !== 'aibar-bridge') return
+  frameLoadCount += 1
+  // opaque origin ('null') 下若发生非宿主发起的二次 load（iframe 内部跨页/跨站跳转），立即熔断桥接授权。
+  if (frameLoadCount > 1) {
+    activeGeneration?.controller.abort()
+    activeGeneration = null
+    runtimeEpoch += 1
+    bridgeConnected.value = false
+    bridgeNavigationBlocked.value = true
+    pageError.value = '检测到应用内部发生页面跳转，为保护账号与额度已自动断开桥接；如需继续请点击重新载入。'
+    return
+  }
   postToApp({
     type: 'aibar.web-app.ready',
     version: WEB_APP_BRIDGE_VERSION,
@@ -315,6 +339,9 @@ function reloadApp() {
   activeGeneration?.controller.abort()
   activeGeneration = null
   runtimeEpoch += 1
+  frameLoadCount = 0
+  bridgeNavigationBlocked.value = false
+  pageError.value = ''
   bridgeConnected.value = false
   loading.value = true
   frameKey.value += 1
@@ -324,6 +351,8 @@ function stopApp() {
   activeGeneration?.controller.abort()
   activeGeneration = null
   runtimeEpoch += 1
+  frameLoadCount = 0
+  bridgeNavigationBlocked.value = false
   started.value = false
   loading.value = false
   bridgeConnected.value = false

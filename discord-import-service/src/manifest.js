@@ -126,6 +126,23 @@ function previewUrl(value) {
     return parsed.toString();
 }
 
+function isBlockedIpv4(host) {
+    const parts = host.split('.');
+    if (parts.length !== 4 || !parts.every(part => /^\d{1,3}$/.test(part))) return false;
+    const octets = parts.map(Number);
+    if (octets.some(octet => octet < 0 || octet > 255)) return true;
+    const [a, b, c] = octets;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    return false;
+}
+
 function safeWebAppUrl(value) {
     let parsed;
     try {
@@ -135,10 +152,10 @@ function safeWebAppUrl(value) {
     }
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-    if (!host || host === 'localhost' || host.endsWith('.local')) return false;
-    if (/^(127\.|10\.|192\.168\.|169\.254\.)/.test(host)) return false;
-    const secondOctet = Number(host.split('.')[1]);
-    if (host.startsWith('172.') && secondOctet >= 16 && secondOctet <= 31) return false;
+    if (!host || !host.includes('.') || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+        return false;
+    }
+    if (isBlockedIpv4(host)) return false;
     return !host.includes(':');
 }
 

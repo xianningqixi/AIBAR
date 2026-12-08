@@ -28,6 +28,23 @@ function integerEnv(name, fallback, minimum, maximum) {
     return value;
 }
 
+function normalizeAibarUrl(raw) {
+    const candidate = String(raw || 'http://127.0.0.1:8001/aibar/#/hub?source=discord').trim();
+    if (/[\u0000-\u001f\u007f]/.test(candidate)) {
+        throw new Error('AIBAR_DISCORD_AIBAR_URL must not contain control characters');
+    }
+    let parsed;
+    try {
+        parsed = new URL(candidate);
+    } catch {
+        throw new Error('AIBAR_DISCORD_AIBAR_URL must be a valid HTTP(S) URL');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+        throw new Error('AIBAR_DISCORD_AIBAR_URL must be an HTTP(S) URL without embedded credentials');
+    }
+    return parsed.toString();
+}
+
 export function loadConfig() {
     const host = process.env.AIBAR_DISCORD_SERVICE_HOST || '127.0.0.1';
     if (!['127.0.0.1', '::1'].includes(host)) {
@@ -42,7 +59,7 @@ export function loadConfig() {
         channelId: DISCORD_CHANNEL_ID,
         channelName: 'NSFW-男性向',
         sources: DISCORD_SOURCES.map(source => ({ ...source })),
-        aibarUrl: process.env.AIBAR_DISCORD_AIBAR_URL || 'http://127.0.0.1:8001/aibar/#/hub?source=discord',
+        aibarUrl: normalizeAibarUrl(process.env.AIBAR_DISCORD_AIBAR_URL),
         browserCdpUrl: normalizeBrowserEndpoint(process.env.AIBAR_DISCORD_BROWSER_CDP_URL || undefined),
         workspaceDirectory: repositoryRoot,
         codexCommand: process.env.AIBAR_DISCORD_CODEX_BIN

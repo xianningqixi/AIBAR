@@ -5,10 +5,6 @@ import { normalizeText, trimText } from './format'
 const HISTORY_CHAR_BUDGET = 48_000
 const HISTORY_MESSAGE_LIMIT = 120
 
-// 注意：telegram-bot/src/index.js 的 buildGeneratePayload/getSystemPrompt 是本文件
-// 提示词拼装逻辑的 Node 端平行实现（浏览器与 bot 无法共享包）。调整系统提示词
-// 结构、字段注入顺序时必须同步修改两边。
-
 export function selectRecentMessages(
   sourceMessages: ChatMessage[],
   charBudget = HISTORY_CHAR_BUDGET,
@@ -17,7 +13,10 @@ export function selectRecentMessages(
   let used = 0
   for (let index = sourceMessages.length - 1; index >= 0 && selected.length < HISTORY_MESSAGE_LIMIT; index -= 1) {
     const message = sourceMessages[index]
-    const content = String(message.content || '')
+    const rawContent = String(message.content || '')
+    const content = message.role === 'system' && rawContent
+      ? `[系统旁白]\n${rawContent}`
+      : rawContent
     const cost = content.length + 16
     if (selected.length && used + cost > charBudget) break
     selected.push({
@@ -66,7 +65,7 @@ export function getSystemPrompt(
   const personality = trimText(character.data?.personality || character.personality)
   const scenario = trimText(character.data?.scenario || character.scenario)
   const description = trimText(
-    character.description || character.data?.description || '',
+    character.data?.description || character.description || '',
   )
   const systemPrompt = trimText(character.data?.system_prompt)
   const mesExample = trimText(character.data?.mes_example || character.mes_example)

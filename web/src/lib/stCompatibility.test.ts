@@ -37,5 +37,11 @@ describe('createStCompatibilityApproval', () => {
     )
 
     expect(approval.returnTo).toBe('/aibar/')
+    expect(createStCompatibilityApproval(
+      { name: 'Complex', avatar: 'complex.png' },
+      'chat',
+      '/\\external.invalid/path',
+      0,
+    ).returnTo).toBe('/aibar/')
   })
 })

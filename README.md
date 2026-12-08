@@ -6,13 +6,13 @@ AIBAR 是一个基于 **SillyTavern 多用户后端**的 Vue 3 + TypeScript 单�
 
 ## 仓库结构
 
-核心应用由前后端两部分耦合而成，另带一个可选的 Telegram companion：
+核心应用由前后端两部分耦合而成：
 
 | 目录 | 说明 |
 |---|---|
 | `web/` | **AIBAR** 本体——独立的 Vue 3 SPA。日常开发几乎都在这里。 |
 | `SillyTavern/` | git **submodule**（fork `xianningqixi/SillyTavern`，分支 `main`），提供后端 HTTP API。 |
-| `telegram-bot/` | 可选 companion；使用专用 AIBAR 账号把 Telegram 私聊接入共享模型和同一套 JSONL 聊天。 |
+| `discord-import-service/` | 仅管理员本机运行的 Discord 资源发现与清单编排服务。 |
 | `docs/` | 跨组件契约、部署方案和历史资料，索引见 [`docs/README.md`](./docs/README.md)。 |
 | `CONTRIBUTING.md` | 团队协作规范：分支/PR、子模块两步提交、质量门禁、代码约定。 |
 | `AGENTS.md` | AI 编码代理（Claude Code、Codex 等）的统一工作指引；`CLAUDE.md` 只是它的引用。 |
@@ -99,20 +99,8 @@ npm run dev        # Vite dev server，端口 5173
 | 命令 | 作用 |
 |---|---|
 | `npm start` | `node server.js` |
+| `npm run test:aibar` | 运行 AIBAR 后端扩展回归测试 |
 | `npm run lint` / `npm run lint:fix` | ESLint |
-
-### Telegram companion（可选）
-
-Telegram 服务必须使用独立、已通过审核且有积分的 AIBAR 账号。启动前先设置 `ST_USER_HANDLE`、账号密码、非空 Telegram 用户白名单和随机 `ADMIN_TOKEN`；白名单为空时轮询不会启动。管理页面通过同源 ST 管理员代理连接 companion，Admin Token 不写入浏览器存储，完整步骤见 [`telegram-bot/README.md`](./telegram-bot/README.md)。
-
-```bash
-cd telegram-bot
-cp .env.example .env
-# 填写 .env 后
-npm start
-```
-
-`npm run check` 会执行 companion 的语法检查和 Node 回归测试。
 
 ## 前端如何连到后端
 
@@ -138,7 +126,6 @@ src/
 │   ├── stories.ts       # 故事卡模板（自定义 /api/aibar 端点）
 │   ├── imageGen.ts      # 图像生成
 │   ├── discordImport.ts # Discord 导入批次管理（管理员）
-│   ├── telegramBot.ts   # Telegram companion 管理接口
 │   ├── tts.ts           # 文本转语音
 │   └── worldInfo.ts     # 世界书 CRUD
 ├── stores/     # 每个领域一个 Pinia store
@@ -177,7 +164,7 @@ src/
 | `/story/new`、`/story/:id/edit` | StoryNewPage | 新建 / 编辑故事卡模板 |
 | `/story/:id` | StoryDetailPage | 故事卡详情，「开始故事」时创建新的 ST chat |
 | `/create` | CreatePage | 创建入口 |
-| `/settings` | SettingsPage | 提示词预设 / 身份 / 关于；共享模型、图像、TTS、Telegram 仅管理员可见 |
+| `/settings` | SettingsPage | 提示词预设 / 身份 / 图像 / 关于；共享模型、TTS 仅管理员可见 |
 | `/worlds`、`/mods` | WorldsPage / ModsPage | 世界书与提示词 MOD 管理 |
 
 `router.beforeEach` 在首次进入任意路由前拉取 CSRF token 和当前用户；未登录用户会跳转到 `/login`，管理员路由还会校验 `session.isAdmin`。

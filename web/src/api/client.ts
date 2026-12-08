@@ -30,6 +30,12 @@ export function getCsrfToken(): string {
   return csrfToken
 }
 
+export function setCsrfToken(token: string): void {
+  if (typeof token === 'string' && token) {
+    csrfToken = token
+  }
+}
+
 export function resetCsrfToken(): void {
   csrfGeneration += 1
   csrfToken = ''
@@ -80,7 +86,13 @@ function headers(extra?: Record<string, string>): Record<string, string> {
   }
 }
 
-// 403 通常意味着 CSRF token 已随会话轮换：重新引导一次 token 后只重试一次，绝不循环
+function isLikelyCsrfFailure(body: string): boolean {
+  const trimmed = body.trim()
+  if (!trimmed) return false
+  return /csrf/i.test(trimmed)
+}
+
+// 仅当 403 明确属于 CSRF token 失效或并发会话轮换时才重新引导并重试一次，避免普通未登录/无权限 403 造成双倍请求
 async function doFetch(url: string, init: RequestInit, allowCsrfRetry = true): Promise<Response> {
   if (!csrfToken) await bootCsrf()
   const usedToken = csrfToken
@@ -91,10 +103,11 @@ async function doFetch(url: string, init: RequestInit, allowCsrfRetry = true): P
   if (r.ok) return r
 
   const body = await r.text()
-  if (r.status !== 403 || !allowCsrfRetry) throw new ApiError(r.status, body)
-
-  // 其他请求可能已经刷新过 token，这时直接用新 token 重试，不再重复引导
   const alreadyRefreshed = csrfGeneration !== usedGeneration || (!!csrfToken && csrfToken !== usedToken)
+  if (r.status !== 403 || !allowCsrfRetry || (!alreadyRefreshed && !isLikelyCsrfFailure(body))) {
+    throw new ApiError(r.status, body)
+  }
+
   if (!alreadyRefreshed) resetCsrfToken()
   if (!csrfToken) {
     try {
@@ -211,7 +224,7 @@ export async function* apiStream(
     const contentType = r.headers.get('content-type') || ''
     if (contentType.includes('json')) {
       const data = await r.json()
-      if (data && typeof data === 'object') {
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
         yield data as Record<string, unknown>
       }
       return
@@ -252,17 +265,21 @@ export async function* apiStream(
 }
 
 function parseSseFrame(frame: string): { done: boolean; data?: Record<string, unknown> } {
-  const dataLines = frame
-    .split(/\r?\n/)
+  const lines = frame.split(/\r?\n/)
+  const dataLines = lines
     .map((line) => line.match(/^data:\s?(.*)$/)?.[1])
     .filter((line): line is string => line !== undefined)
+  if (!dataLines.length) {
+    const hasControlFields = lines.some((line) => /^(?:event|id|retry):|^:/.test(line.trim()))
+    if (hasControlFields) return { done: false }
+  }
   const raw = (dataLines.length ? dataLines.join('\n') : frame).trim()
   if (!raw || raw.startsWith(':')) return { done: false }
   if (raw === '[DONE]') return { done: true }
 
   try {
     const data = JSON.parse(raw)
-    return data && typeof data === 'object'
+    return data && typeof data === 'object' && !Array.isArray(data)
       ? { done: false, data: data as Record<string, unknown> }
       : { done: false }
   } catch {
