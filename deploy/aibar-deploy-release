@@ -300,13 +300,13 @@ printf '%s\n' "$previous_release" > "$backup_dir/previous-release"
 cp --preserve=mode,ownership,timestamps "$SHARED_CONFIG" "$backup_dir/config.yaml"
 
 log 'Pre-syncing static data before stopping AIBAR to minimize downtime.'
-rsync -a --exclude='_aibar/*.sqlite*' "$DATA_DIR" "$backup_stage/"
+rsync -a --exclude='_cache' --exclude='_aibar/*.sqlite*' "$DATA_DIR" "$backup_stage/"
 
 log 'Stopping AIBAR for a consistent delta snapshot.'
 systemctl stop "$SERVICE"
 service_stopped=1
 database_is_valid "$DATA_DIR/_aibar/community.sqlite" || fail 'The community database failed its pre-deploy integrity check.'
-rsync -a --delete "$DATA_DIR" "$backup_stage/"
+rsync -a --delete --exclude='_cache' "$DATA_DIR" "$backup_stage/"
 
 mv "$release_stage" "$release_path"
 switched=1
@@ -321,8 +321,8 @@ printf '%s\n' "$expected_sha" > "$release_path/.archive-sha256"
 success=1
 
 log 'Archiving pre-deploy data backup after service recovery.'
-if tar -czf "$backup_dir/data.tar.gz" -C "$backup_stage" data \
-  && tar -tzf "$backup_dir/data.tar.gz" >/dev/null; then
+if nice -n 19 ionice -c3 tar -czf "$backup_dir/data.tar.gz" -C "$backup_stage" data \
+  && nice -n 19 ionice -c3 tar -tzf "$backup_dir/data.tar.gz" >/dev/null; then
   sha256sum "$backup_dir/data.tar.gz" > "$backup_dir/data.tar.gz.sha256"
   rm -rf -- "$backup_stage"
   backup_stage=''
