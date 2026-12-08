@@ -238,7 +238,7 @@ async function finishLaunch(launch: CommunityLaunchResult, chatId: string, epoch
     console.warn('Community launch completion tracking failed', error)
   }
   if (epoch !== pageEpoch) return
-  ui.addToast('已复制到私人资料库并创建聊天', 'success')
+  ui.addToast(launch.reused ? '已使用私人资料库中的角色卡并创建聊天' : '已复制到私人资料库并创建聊天', 'success')
   await router.push({
     path: `/chat/${encodeURIComponent(launch.avatar || '')}`,
     query: { chat: chatId },
@@ -384,11 +384,14 @@ async function confirmCommunityStart(selection: CharacterStartSelection) {
   }
 }
 
-// 取消开局对话框：作品此时已复制进私人资料库，提示用户并清掉待启动状态
+// 取消开局对话框：若首次复制已落入私人资料库则提醒用户，复用已有副本则静默关闭
 watch(startDialogOpen, (open) => {
   if (open || starting.value || !pendingCharacterLaunch.value) return
+  const wasReused = Boolean(pendingCharacterLaunch.value.launch.reused)
   pendingCharacterLaunch.value = null
-  ui.addToast('角色已复制到私人资料库，可稍后在「角色」页开始聊天')
+  if (!wasReused) {
+    ui.addToast('角色已复制到私人资料库，可稍后在「角色」页开始聊天')
+  }
 })
 
 watch([workId, () => session.user?.handle], load, { immediate: true })

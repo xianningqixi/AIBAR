@@ -98,6 +98,7 @@ export interface CommunityLaunchResult {
   story?: import('./types').StoryCard | null
   mod?: CommunityImportedMod | null
   installedMods?: CommunityImportedMod[]
+  reused?: boolean
 }
 
 export function listCommunityWorks(input: {
