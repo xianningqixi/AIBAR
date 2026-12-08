@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-vi.mock('@/api/characters', () => ({ fetchCharacters: vi.fn(), toggleFavorite: vi.fn(), mergeAttributes: vi.fn() }))
+vi.mock('@/api/characters', () => ({ fetchCharacters: vi.fn(), fetchCharacter: vi.fn(), toggleFavorite: vi.fn(), mergeAttributes: vi.fn() }))
 vi.mock('@/api/stories', () => ({ listStories: vi.fn() }))
 vi.mock('@/api/worldInfo', () => ({ listWorldInfo: vi.fn() }))
 
-import { fetchCharacters } from '@/api/characters'
+import { fetchCharacter, fetchCharacters } from '@/api/characters'
 import { listStories } from '@/api/stories'
 import { listWorldInfo } from '@/api/worldInfo'
 import { useCharactersStore } from './characters'
@@ -88,4 +88,34 @@ it('角色导入后的强制刷新不会复用导入前的列表请求', async (
   oldRequest.resolve([])
   await oldLoad
   expect(store.characters).toEqual([imported])
+})
+
+it('摘要按需补齐完整开场白和扩展，补齐后探索仍只展示一份但所有副本仍可查找', async () => {
+  const store = useCharactersStore()
+  store.list = [
+    { name: '角色', avatar: 'a.png', shallow: true, content_hash: 'same' },
+    { name: '角色', avatar: 'b.png', shallow: true, content_hash: 'same' },
+  ]
+  const full = { name: '角色', avatar: 'a.png', content_hash: 'same', data: { name: '角色', first_mes: '完整开场白', extensions: { script: 'keep' } }, json_data: '{}' }
+  vi.mocked(fetchCharacter).mockResolvedValue(full)
+  const [a, b] = await Promise.all([store.ensureFullCharacter('a.png'), store.ensureFullCharacter('a.png')])
+  expect(a).toEqual(full)
+  expect(b).toEqual(full)
+  expect(fetchCharacter).toHaveBeenCalledTimes(1)
+  expect(store.browseCharacters).toHaveLength(1)
+  expect(store.findCharacter('b.png')?.avatar).toBe('b.png')
+  await store.ensureFullCharacter('a.png')
+  expect(fetchCharacter).toHaveBeenCalledTimes(1)
+})
+
+it('账号切换后旧角色详情不能写入新账号', async () => {
+  const request = deferred<Awaited<ReturnType<typeof fetchCharacter>>>()
+  vi.mocked(fetchCharacter).mockReturnValue(request.promise)
+  const store = useCharactersStore()
+  const operation = store.ensureFullCharacter('a.png')
+  const rejected = expect(operation).rejects.toThrow('Account changed')
+  store.reset()
+  request.resolve({ name: '旧账号角色', avatar: 'a.png' })
+  await rejected
+  expect(store.characters).toEqual([])
 })

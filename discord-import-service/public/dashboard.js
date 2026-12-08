@@ -33,6 +33,14 @@ const importStatusLabels = {
   failed: ['失败', 'danger'],
   skipped: ['已跳过', ''],
 }
+const verificationLabels = {
+  pending: ['待试玩', 'active'],
+  testing: ['试玩中', 'active'],
+  passed: ['试玩通过', 'success'],
+  failed: ['试玩失败', 'danger'],
+  blocked: ['试玩受阻', 'danger'],
+  skipped: ['仅校验发布', ''],
+}
 const elements = Object.fromEntries([
   'worker-dot', 'worker-label', 'snapshot-date', 'snapshot-window', 'trigger-button', 'limit-input',
   'discord-links', 'aibar-link', 'action-message', 'job-status', 'job-id', 'card-count', 'source-count',
@@ -40,6 +48,7 @@ const elements = Object.fromEntries([
   'worker-progress', 'worker-progress-fill', 'worker-progress-text',
   'jobs-body', 'last-updated', 'cards-body', 'candidate-summary', 'tag-filters',
   'import-selected-button', 'select-filtered-button', 'clear-selection-button', 'import-message',
+  'provenance-panel', 'provenance-consent', 'provenance-status',
 ].map(id => [id, document.getElementById(id)]))
 const selectedCardIds = new Set()
 const activeTagFilters = new Set()
@@ -64,6 +73,10 @@ function formatDate(value, options = {}) {
 function statusMeta(job) {
   if (job && job.sourceScopeComplete === false) return [`旧任务·仅 ${job.sourceCount} 栏目`, 'danger']
   if (job?.workflowStatus === 'waiting-selection' && job.importRequestedCount) return ['等待 Worker', 'active']
+  if (job?.workflowStatus === 'complete' && job.provenanceRequiredCount) return ['溯源卡待处理', 'active']
+  if (job?.workflowStatus === 'complete' && job.importRetryableCount) return ['发布有失败', 'danger']
+  if (job?.workflowStatus === 'complete' && job.verificationFailedCount) return ['试玩有失败', 'danger']
+  if (job?.workflowStatus === 'complete' && job.verificationPendingCount) return ['等待试玩', 'active']
   if (job?.workflowStatus) return workflowLabels[job.workflowStatus] || [job.workflowStatus, '']
   return statusLabels[job?.status] || [job?.status || '未知', '']
 }
@@ -76,21 +89,33 @@ function launcherBusy() {
 function importResumable(job) {
   if (!job || job.status !== 'delivered' || !job.importRequestedCount || !job.workflowStatus) return false
   // complete 但存在 failed 可重试项时，仍提供“重试失败项”
-  return job.workflowStatus !== 'complete' || job.importRetryableCount > 0
+  return job.workflowStatus !== 'complete' || job.importRetryableCount > 0 || job.verificationPendingCount > 0 || job.verificationFailedCount > 0
 }
 
 function updateImportButton(job, selectableCount) {
+  const consent = latestSnapshot?.provenanceConsent
+  const remainingCards = (latestSnapshot?.cards || []).filter(card => ['pending', 'failed', 'importing'].includes(card.importStatus))
+  const covered = remainingCards.length > 0 && remainingCards.every(card => consent?.cardIds?.includes(card.id))
+  elements['provenance-panel'].hidden = !job || job.status !== 'delivered'
+    || (job.importRequestedCount > 0 && !remainingCards.length)
+  // 已保存的授权只展示；刷新不会替用户新增勾选。
+  elements['provenance-consent'].disabled = launcherBusy() || covered
+  elements['provenance-status'].textContent = covered
+    ? `本次剩余 ${remainingCards.length} 项已有授权（${formatDate(consent.grantedAt)}），继续发布会沿用。`
+    : job?.provenanceRequiredCount
+      ? `${job.provenanceRequiredCount} 项因缺少此授权暂停；不是缺少卡片 ID。勾选后点击下方“重试失败项 / 继续发布”。`
+      : '可选：下载机器人要求溯源时才使用此授权。'
   const button = elements['import-selected-button']
   if (importResumable(job)) {
-    const remaining = job.importRetryableCount
-      ?? Math.max(0, job.importRequestedCount - job.importTerminalCount)
+    const remaining = (job.importRetryableCount ?? Math.max(0, job.importRequestedCount - job.importTerminalCount))
+      + (job.verificationPendingCount || 0) + (job.verificationFailedCount || 0)
     button.dataset.mode = 'resume'
     button.disabled = launcherBusy()
     // remaining 为 0 但 workflow 未 complete：Worker 在收尾上报前退出，仍需重启确认。
     button.textContent = launcherBusy()
       ? '发布运行中'
       : job.workflowStatus === 'complete'
-        ? `重试失败项（${remaining}）`
+        ? `${job.importRetryableCount ? '重试失败项' : '继续试玩'}（${remaining}）`
         : remaining ? `继续发布（剩余 ${remaining}）` : '继续发布（收尾确认）'
   } else {
     const locked = !job || job.status !== 'delivered' || job.importRequestedCount > 0
@@ -109,7 +134,7 @@ function updateImportButton(job, selectableCount) {
     : job.sourceScopeComplete === false
       ? `旧任务仅覆盖 ${job.sourceCount} 个栏目，请重新开始同步`
     : job.importRequestedCount
-      ? `${job.importTerminalCount} / ${job.importRequestedCount} 项已处理`
+        ? `${job.importTerminalCount} / ${job.importRequestedCount} 项已处理 · 发布待重试 ${job.importRetryableCount || 0}（溯源 ${job.provenanceRequiredCount || 0}） · 试玩通过 ${job.verificationPassedCount || 0}，仅校验发布 ${job.verificationSkippedCount || 0}，试玩失败 ${job.verificationFailedCount || 0}，待完成 ${job.verificationPendingCount || 0}`
       : selectableCount
         ? `${filteredNote}${selectableCount} 项可发布，已选 ${selectedCardIds.size}`
         : `${filteredNote}暂无可发布角色卡`
@@ -186,6 +211,7 @@ function renderCards(cards, job) {
     selectedCardIds.clear()
     activeTagFilters.clear()
     showSeenCards = false
+    elements['provenance-consent'].checked = false
     renderedJobId = job?.id || ''
   }
   const availableIds = new Set(cards.map(card => card.id))
@@ -193,7 +219,8 @@ function renderCards(cards, job) {
     if (!availableIds.has(cardId)) selectedCardIds.delete(cardId)
   }
   const seenCount = cards.filter(card => card.previouslySeen).length
-  const baseCards = showSeenCards ? cards : cards.filter(card => !card.previouslySeen)
+  // 本次已选择的卡即使之前扫过，也必须显示其结果及重试原因。
+  const baseCards = showSeenCards ? cards : cards.filter(card => !card.previouslySeen || card.importStatus)
   renderTagFilters(baseCards, seenCount)
   cards = visibleCardsOf(baseCards)
   if (!cards.length) {
@@ -206,7 +233,7 @@ function renderCards(cards, job) {
           : job?.status === 'empty' ? '没有候选角色卡' : '等待同步列表',
       'empty-row',
     )
-    empty.colSpan = 6
+    empty.colSpan = 7
     row.append(empty)
     elements['cards-body'].append(row)
     updateImportButton(job, 0)
@@ -253,7 +280,21 @@ function renderCards(cards, job) {
       card.selectable ? '待选择' : '无可用卡体',
       card.selectable ? '' : 'danger',
     ]
-    const resultCell = cell(card.importMessage || importLabel, 'table-status', importTone)
+    const resultMessage = card.needsProvenanceConsent
+      ? (latestSnapshot?.provenanceConsent?.cardIds?.includes(card.id)
+          ? '溯源已授权，待重试发布'
+          : '待溯源授权：勾选列表上方的授权后继续发布')
+      : card.importMessage || importLabel
+    const resultCell = cell(resultMessage, 'table-status', card.needsProvenanceConsent ? 'active' : importTone)
+    if (card.needsProvenanceConsent) resultCell.title = card.importMessage
+    const verification = card.verification
+    const [verificationLabel, verificationTone] = verificationLabels[verification?.status] || ['—', '']
+    const verificationCell = cell(verificationLabel, 'table-status', verificationTone)
+    if (verification?.message) {
+      const detail = document.createElement('small')
+      detail.textContent = verification.message
+      verificationCell.append(detail)
+    }
     row.append(
       selectCell,
       titleCell,
@@ -261,6 +302,7 @@ function renderCards(cards, job) {
       cell(card.tags.length ? card.tags.join('、') : '无标签', 'tag-cell'),
       cell(`${card.reactionCount} 回应 · ${card.replyCount} 回复`, 'heat-cell'),
       resultCell,
+      verificationCell,
     )
     elements['cards-body'].append(row)
   }
@@ -407,9 +449,28 @@ function connectDashboardEvents() {
   })
 }
 
+async function checkBrowser() {
+  const button = document.getElementById('browser-check-button')
+  const message = document.getElementById('browser-message')
+  button.disabled = true
+  message.className = 'action-message'
+  message.textContent = '正在检查浏览器连接…'
+  try {
+    await request('/api/v1/dashboard/browser')
+    message.textContent = '浏览器已连接；同步前请确认 Discord 已登录。'
+  } catch (error) {
+    message.textContent = error.message
+    message.className = 'action-message action-message--error'
+  } finally {
+    button.disabled = false
+  }
+}
+
+document.getElementById('browser-check-button').addEventListener('click', checkBrowser)
+
 elements['trigger-button'].addEventListener('click', async () => {
   elements['trigger-button'].disabled = true
-  elements['trigger-button'].textContent = '正在创建'
+  elements['trigger-button'].textContent = '正在检查并启动'
   elements['action-message'].className = 'action-message'
   elements['action-message'].textContent = ''
   try {
@@ -441,11 +502,12 @@ elements['import-selected-button'].addEventListener('click', async () => {
   elements['import-message'].className = 'action-message'
   elements['import-message'].textContent = ''
   try {
+    const provenanceConsent = elements['provenance-consent'].checked && !elements['provenance-consent'].disabled
     if (resume) {
       await request(`/api/v1/dashboard/jobs/${encodeURIComponent(job.id)}/import-resume`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({ provenanceConsent }),
       })
       elements['import-message'].textContent = '已请求继续发布，Worker 已启动'
     } else {
@@ -454,10 +516,11 @@ elements['import-selected-button'].addEventListener('click', async () => {
       await request(`/api/v1/dashboard/jobs/${encodeURIComponent(job.id)}/import-request`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cardIds }),
+        body: JSON.stringify({ cardIds, provenanceConsent }),
       })
       elements['import-message'].textContent = `已提交 ${cardIds.length} 项，发布 Worker 已启动`
     }
+    elements['provenance-consent'].checked = false
   } catch (error) {
     elements['import-message'].textContent = error.message
     elements['import-message'].className = 'action-message action-message--error'
@@ -480,3 +543,4 @@ elements['clear-selection-button'].addEventListener('click', () => {
 })
 
 connectDashboardEvents()
+void checkBrowser()

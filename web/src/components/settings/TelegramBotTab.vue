@@ -41,6 +41,7 @@ const debugResult = ref<{ title: string; data: DebugResult } | null>(null)
 const tokenDraft = ref('')
 const allowedUserIds = ref('')
 const stBaseUrl = ref('http://127.0.0.1:8001')
+const publicUrl = ref('')
 const stUserHandle = ref('')
 const stUserPassword = ref('')
 const clearStUserPassword = ref(false)
@@ -62,6 +63,7 @@ function clearAccountState() {
   tokenDraft.value = ''
   allowedUserIds.value = ''
   stBaseUrl.value = 'http://127.0.0.1:8001'
+  publicUrl.value = ''
   stUserHandle.value = ''
   stUserPassword.value = ''
   clearStUserPassword.value = false
@@ -96,6 +98,7 @@ const pollingToneClass = computed(() => {
 function hydrateFromStatus(next: TelegramBotStatus) {
   allowedUserIds.value = next.config.allowedUserIds.join(', ')
   stBaseUrl.value = next.config.stBaseUrl || stBaseUrl.value
+  publicUrl.value = next.config.publicUrl || ''
   stUserHandle.value = next.config.stUserHandle || ''
   modelProfileId.value = next.config.modelProfileId || ''
   maxCompletionTokens.value = String(next.config.maxCompletionTokens || 4096)
@@ -132,6 +135,7 @@ async function saveConfig() {
     const next = await saveTelegramBotConfig(adminOptions.value, {
       ...(tokenDraft.value.trim() ? { token: tokenDraft.value.trim() } : {}),
       allowedUserIds: allowedUserIds.value,
+      publicUrl: publicUrl.value,
       stUserHandle: stUserHandle.value,
       ...(clearStUserPassword.value
         ? { clearStUserPassword: true }
@@ -347,6 +351,9 @@ watch(
             />
           </AppFormField>
         </div>
+        <AppFormField label="AIBAR 网页地址" hint="填写手机可以打开的 HTTPS 地址，如 https://example.com/aibar/。用于 /web 和复杂卡的网页入口；打开后需登录同一个 AIBAR 账号。">
+          <AppInput v-model="publicUrl" type="url" placeholder="https://example.com/aibar/" />
+        </AppFormField>
         <AppCheckbox
           v-if="status?.config.stPasswordConfigured"
           v-model="clearStUserPassword"

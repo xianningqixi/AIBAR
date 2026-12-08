@@ -1,0 +1,24 @@
+[Unit]
+Description=AIBAR visible Discord browser
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# 按本机桌面调整 DISPLAY / XAUTHORITY；必须使用可见浏览器和原有专用配置目录。
+Environment=DISPLAY=:1
+Environment=XAUTHORITY=%h/.Xauthority
+ExecStart=/usr/bin/google-chrome --user-data-dir=%h/.config/aibar-discord-chrome --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223 --restore-last-session
+# 如需代理，在 ExecStart 加 --proxy-server=http://127.0.0.1:7897。
+# 不复制其他浏览器的登录数据，不使用 headless；登录由用户在此窗口完成。
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+# Chrome 的原始输出可能含页面链接，不写入服务日志。
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=default.target

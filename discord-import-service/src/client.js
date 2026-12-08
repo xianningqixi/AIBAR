@@ -94,6 +94,14 @@ if (command === 'latest') {
             ...(args[3] ? { message: args.slice(3).join(' ') } : {}),
         },
     );
+} else if (command === 'import-items') {
+    result = await request(
+        'POST',
+        `/api/v1/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/import-items`,
+        await fileBody(args[1]),
+    );
+} else if (command === 'verify-item') {
+    result = await request('POST', `/api/v1/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/verify-item`, await fileBody(args[1]));
 } else if (command === 'manifest') {
     result = await request('GET', `/api/v1/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/manifest`);
 } else if (command === 'fail') {

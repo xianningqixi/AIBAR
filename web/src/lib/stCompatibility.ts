@@ -11,6 +11,8 @@ export interface StCompatibilityApproval {
   chat: string
   returnTo: string
   expiresAt: number
+  modelId?: string
+  characterName?: string
 }
 
 export async function fetchCharacterForRuntime(character: Character): Promise<Character> {
@@ -27,6 +29,7 @@ export function createStCompatibilityApproval(
   chat: string,
   returnTo: string,
   now = Date.now(),
+  modelId?: string,
 ): StCompatibilityApproval {
   return {
     version: 1,
@@ -34,6 +37,7 @@ export function createStCompatibilityApproval(
     chat: chat.replace(/\.jsonl$/i, ''),
     returnTo: safeReturnPath(returnTo),
     expiresAt: now + ST_COMPAT_APPROVAL_TTL_MS,
+    ...(modelId ? { modelId, characterName: character.name } : {}),
   }
 }
 
@@ -46,14 +50,14 @@ function createNonce(): string {
 
 export async function launchStCompatibility(
   character: Character,
-  options: { chat?: string; returnTo?: string } = {},
+  options: { chat?: string; returnTo?: string; modelId?: string } = {},
 ): Promise<never> {
   const chat = (options.chat || createCharacterChatName(character)).replace(/\.jsonl$/i, '')
   await setCharacterChat(character.avatar, chat)
 
   const returnTo = options.returnTo || `${window.location.pathname}${window.location.search}${window.location.hash}`
   const nonce = createNonce()
-  const approval = createStCompatibilityApproval(character, chat, returnTo)
+  const approval = createStCompatibilityApproval(character, chat, returnTo, Date.now(), options.modelId)
   sessionStorage.setItem(`${ST_COMPAT_APPROVAL_PREFIX}${nonce}`, JSON.stringify(approval))
 
   const target = new URL('/st-compat/', window.location.origin)

@@ -5,7 +5,7 @@ import { useCharactersStore } from '@/stores/characters'
 import { useUiStore } from '@/stores/ui'
 import { useStoriesStore } from '@/stores/stories'
 import type { Character, StoryCard } from '@/api/types'
-import { getCharacterDescription, storyThumbnail } from '@/lib/characterMeta'
+import { getCharacterBrowseSummary, storyThumbnail } from '@/lib/characterMeta'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
 
@@ -267,7 +267,7 @@ onMounted(async () => {
                     <h4 class="truncate text-base font-semibold text-ink-primary">{{ character.name }}</h4>
                     <p class="mt-1 text-xs text-ink-muted">{{ character.chat_size ? `${character.chat_size} 条聊天` : '未开始' }}</p>
                     <p class="mt-auto line-clamp-2 min-h-[2.75rem] pt-2 text-sm leading-relaxed text-ink-secondary">
-                      {{ getCharacterDescription(character) || '还没有简介' }}
+                      {{ getCharacterBrowseSummary(character) || '暂无故事简介' }}
                     </p>
                   </div>
                 </div>

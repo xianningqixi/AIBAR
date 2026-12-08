@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { ApiError, apiPost, bootCsrf, resetCsrfToken } from '@/api/client'
 import {
   getCurrentUser,
+  getAuthOptions,
   loginUser,
   logoutUser,
   type SessionUser,
@@ -16,6 +17,7 @@ export const useSessionStore = defineStore('session', () => {
   const online = ref(false)
   const booted = ref(false)
   const user = ref<SessionUser | null>(null)
+  const registrationEnabled = ref(false)
   const sessionEpoch = ref(0)
   let pingTimer: ReturnType<typeof setInterval> | null = null
   let pingRequestId = 0
@@ -76,8 +78,12 @@ export const useSessionStore = defineStore('session', () => {
       const token = await bootCsrf()
       if (!isCurrentSession(epoch)) return
       csrfToken.value = token
-      await refreshUserForEpoch(epoch)
+      const [options] = await Promise.all([
+        getAuthOptions().catch(() => ({ registrationEnabled: false })),
+        refreshUserForEpoch(epoch),
+      ])
       if (!isCurrentSession(epoch)) return
+      registrationEnabled.value = options.registrationEnabled === true
       booted.value = true
       if (user.value) startPing()
     } catch (e) {
@@ -169,6 +175,7 @@ export const useSessionStore = defineStore('session', () => {
     online,
     booted,
     user,
+    registrationEnabled,
     sessionEpoch,
     isBooted,
     authenticated,

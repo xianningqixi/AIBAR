@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { useUiStore } from '@/stores/ui'
 import { useImageGenStore } from '@/stores/imageGen'
+import { useSessionStore } from '@/stores/session'
 import { writeSecret } from '@/api/secrets'
 import { IMAGE_PROVIDERS } from '@/api/imageGen'
 import type { ImageAsset, ImageGenProvider, ImageGenSettings } from '@/api/types'
@@ -14,18 +14,19 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
-import { generateReply } from '@/api/generate'
 import { getApiErrorMessage } from '@/api/client'
-import { buildImageGenDraftPayload, parseImageGenDraft } from '@/lib/imageGenDraft'
 import { imageHistory, loadImageHistory } from './shared'
 
-const models = useModelProfilesStore()
 const ui = useUiStore()
 const imageGen = useImageGenStore()
+const session = useSessionStore()
+const visibleProviders = computed(() => IMAGE_PROVIDERS.filter(provider => session.isAdmin || provider.id === 'shared'))
+const usesImageSize = computed(() => ['openai', 'shared'].includes(imageGen.settings.provider))
 
 const imageKeyDrafts = reactive<Record<string, string>>({})
 const savingImageKey = ref('')
 const imageTestPrompt = ref('A cinematic story cover, a mysterious tavern at night, warm light, detailed atmosphere, no text')
+const optimizationDirection = ref('')
 const imageTestAsset = ref<ImageAsset | null>(null)
 const imageTesting = ref(false)
 const imageOptimizing = ref(false)
@@ -35,7 +36,7 @@ const selectedImageProviderMeta = computed(() => (
   IMAGE_PROVIDERS.find((provider) => provider.id === imageGen.settings.provider) || IMAGE_PROVIDERS[0]
 ))
 const testImageAspect = computed(() => {
-  if (imageGen.settings.provider === 'openai') {
+  if (usesImageSize.value) {
     const [w, h] = String(imageGen.settings.openaiSize || '1024x1024').split('x').map(Number)
     return h && w ? w / h : 1
   }
@@ -46,9 +47,10 @@ const testImageAspect = computed(() => {
 const imageTestDraftParameterText = computed(() => {
   const settings = imageTestDraftSettings.value
   if (!settings) return ''
-  const size = imageGen.settings.provider === 'openai'
+  const size = usesImageSize.value
     ? settings.openaiSize || imageGen.settings.openaiSize
     : `${settings.width || imageGen.settings.width}x${settings.height || imageGen.settings.height}`
+  if (usesImageSize.value) return size
   const pieces = [
     size,
     settings.steps ? `${settings.steps} steps` : '',
@@ -102,24 +104,13 @@ async function optimizeImageTestPrompt() {
     ui.addToast('先写一句你想要的测试画面', 'warning')
     return
   }
-  if (!models.loaded) await models.loadSecrets()
-  const profile = models.activeProfile
-  if (!profile) {
-    ui.addToast('未配置可用大模型，先到模型连接里添加一个渠道', 'warning')
-    return
-  }
-
   imageOptimizing.value = true
   imageTestDraftReason.value = ''
   try {
-    const reply = await generateReply(buildImageGenDraftPayload(
-      profile,
-      imageTestPrompt.value,
-      imageGen.settings,
-      'settings',
-    ))
-    const draft = parseImageGenDraft(reply, imageGen.settings)
-    if (!draft.prompt) throw new Error('模型没有返回有效 Prompt')
+    const originalPrompt = imageTestPrompt.value
+    const originalDirection = optimizationDirection.value
+    const draft = await imageGen.optimizePrompt(originalPrompt, 'settings', originalDirection)
+    if (imageTestPrompt.value !== originalPrompt || optimizationDirection.value !== originalDirection) return
 
     imageTestPrompt.value = draft.prompt
     imageTestDraftReason.value = draft.reason
@@ -169,51 +160,35 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-4">
-    <AppCard padding="md" tone="glow" class="space-y-4">
-      <div class="flex flex-wrap items-start justify-between gap-3">
+    <AppCard padding="md" tone="glow">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p class="text-xs text-brand-300 font-semibold">文生图配置</p>
-          <h2 class="mt-2 text-xl font-semibold text-ink-primary">统一配置后，故事封面、角色图、聊天配图都会复用这里。</h2>
-          <p class="mt-1 text-sm text-ink-secondary max-w-2xl leading-relaxed">
-            图片会保存到本地 ST 用户目录下的 AIBAR 图片库，聊天记录和故事卡只保存图片引用。
+          <h2 class="text-base font-semibold text-ink-primary">图像生成</h2>
+          <p class="mt-1 text-xs text-ink-secondary">
+            用于角色图、故事封面和聊天配图，生成后自动保存。
           </p>
         </div>
-        <div class="rounded-lg bg-surface-sunken px-3 py-2 ring-1 ring-border-subtle">
-          <p class="text-[11px] text-ink-muted">当前渠道</p>
-          <p class="mt-0.5 max-w-[260px] truncate text-sm font-semibold text-ink-primary">
-            {{ selectedImageProviderMeta.label }}
-          </p>
+        <div v-if="visibleProviders.length > 1" class="w-full sm:w-64">
+          <AppSelect aria-label="生图渠道" :model-value="imageGen.settings.provider" @update:model-value="setImageProvider">
+            <option v-for="provider in visibleProviders" :key="provider.id" :value="provider.id">{{ provider.label }}</option>
+          </AppSelect>
         </div>
-      </div>
-
-      <div class="grid md:grid-cols-3 gap-3">
-        <button
-          v-for="provider in IMAGE_PROVIDERS"
-          :key="provider.id"
-          type="button"
-          class="min-h-[108px] rounded-xl p-4 text-left ring-1 transition-all"
-          :class="imageGen.settings.provider === provider.id
-            ? 'bg-brand-500/15 text-brand-100 ring-brand-400/60'
-            : 'bg-surface-elevated text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-brand-500/40'"
-          @click="setImageProvider(provider.id)"
-        >
-          <p class="text-sm font-semibold">{{ provider.label }}</p>
-          <p class="mt-1 text-xs leading-relaxed text-ink-muted">{{ provider.description }}</p>
-        </button>
+        <span v-else class="rounded-lg bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-300">{{ selectedImageProviderMeta.label }}</span>
       </div>
     </AppCard>
 
-    <div class="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start">
+    <div class="space-y-4">
       <AppCard padding="md" class="space-y-4">
-        <div class="grid md:grid-cols-2 gap-3">
+        <div class="grid sm:grid-cols-2 gap-3">
           <AppFormField label="模型">
             <AppInput
               :model-value="imageGen.settings.model"
+              :disabled="imageGen.settings.provider === 'shared'"
               :placeholder="selectedImageProviderMeta.defaultModel || '使用服务端当前模型'"
               @update:model-value="(v) => imageGen.updateSettings({ model: v })"
             />
           </AppFormField>
-          <AppFormField v-if="imageGen.settings.provider === 'openai'" label="OpenAI 尺寸">
+          <AppFormField v-if="usesImageSize" label="图片尺寸">
             <AppSelect
               :model-value="imageGen.settings.openaiSize"
               @update:model-value="(v) => imageGen.updateSettings({ openaiSize: v as string })"
@@ -235,7 +210,7 @@ onMounted(async () => {
               @update:model-value="(v) => imageGen.updateSettings({ openaiBaseUrl: v })"
             />
           </AppFormField>
-          <template v-else>
+          <template v-if="!usesImageSize">
             <AppFormField label="宽度">
               <AppInput
                 type="number"
@@ -258,14 +233,14 @@ onMounted(async () => {
             </AppFormField>
           </template>
 
-          <AppFormField label="采样器">
+          <AppFormField v-if="!usesImageSize" label="采样器">
             <AppInput
               :model-value="imageGen.settings.sampler"
               placeholder="DPM++ 2M Karras / k_euler"
               @update:model-value="(v) => imageGen.updateSettings({ sampler: v })"
             />
           </AppFormField>
-          <AppFormField label="Steps">
+          <AppFormField v-if="!usesImageSize" label="Steps">
             <AppInput
               type="number"
               min="1"
@@ -274,7 +249,7 @@ onMounted(async () => {
               @update:model-value="(v) => imageGen.updateSettings({ steps: parseInt(v) || 28 })"
             />
           </AppFormField>
-          <AppFormField label="CFG Scale">
+          <AppFormField v-if="!usesImageSize" label="CFG Scale">
             <AppInput
               type="number"
               min="1"
@@ -284,7 +259,7 @@ onMounted(async () => {
               @update:model-value="(v) => imageGen.updateSettings({ scale: Number(v) || 7 })"
             />
           </AppFormField>
-          <AppFormField label="Seed" hint="-1 表示随机。">
+          <AppFormField v-if="!usesImageSize" label="Seed" hint="-1 表示随机。">
             <AppInput
               type="number"
               :model-value="imageGen.settings.seed"
@@ -320,7 +295,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div v-if="selectedImageProviderMeta.secretKey" class="rounded-xl bg-surface-sunken p-3 ring-1 ring-border-subtle">
+        <div v-if="session.isAdmin && selectedImageProviderMeta.secretKey" class="rounded-xl bg-surface-sunken p-3 ring-1 ring-border-subtle">
           <AppFormField :label="selectedImageProviderMeta.secretLabel || 'API Key'" :hint="`ST secrets ${selectedImageProviderMeta.secretKey}`">
             <div class="flex gap-2">
               <AppInput
@@ -341,52 +316,67 @@ onMounted(async () => {
           </AppFormField>
         </div>
 
-        <AppFormField label="Prompt 前缀" hint="可用 {prompt} 指定插入位置。">
-          <AppTextarea
-            :model-value="imageGen.settings.promptPrefix"
-            :rows="3"
-            auto-grow
-            @update:model-value="(v) => imageGen.updateSettings({ promptPrefix: v })"
-          />
-        </AppFormField>
-        <AppFormField label="负面提示词">
-          <AppTextarea
-            :model-value="imageGen.settings.negativePrompt"
-            :rows="3"
-            auto-grow
-            @update:model-value="(v) => imageGen.updateSettings({ negativePrompt: v })"
-          />
-        </AppFormField>
-        <AppCheckbox
-          :model-value="imageGen.settings.enhance"
-          @update:model-value="imageGen.updateSettings({ enhance: $event })"
-        >Pollinations 增强 Prompt</AppCheckbox>
+        <details class="rounded-lg border border-border-subtle px-3 py-2">
+          <summary class="cursor-pointer text-xs font-medium text-ink-secondary">更多图像选项</summary>
+          <div class="mt-3 space-y-3">
+            <AppFormField label="Prompt 前缀" hint="可用 {prompt} 指定插入位置。">
+              <AppTextarea
+                :model-value="imageGen.settings.promptPrefix"
+                :rows="2"
+                auto-grow
+                @update:model-value="(v) => imageGen.updateSettings({ promptPrefix: v })"
+              />
+            </AppFormField>
+            <AppFormField v-if="!usesImageSize" label="负面提示词">
+              <AppTextarea
+                :model-value="imageGen.settings.negativePrompt"
+                :rows="3"
+                auto-grow
+                @update:model-value="(v) => imageGen.updateSettings({ negativePrompt: v })"
+              />
+            </AppFormField>
+            <AppCheckbox
+              v-if="imageGen.settings.provider === 'pollinations'"
+              :model-value="imageGen.settings.enhance"
+              @update:model-value="imageGen.updateSettings({ enhance: $event })"
+            >Pollinations 增强 Prompt</AppCheckbox>
+          </div>
+        </details>
       </AppCard>
 
       <AppCard padding="md" class="space-y-3">
         <div>
           <h3 class="text-sm font-semibold text-ink-primary">测试生成</h3>
-          <p class="mt-1 text-xs text-ink-muted">用于确认当前渠道、Key、尺寸和默认负面词是否可用。</p>
+          <p class="mt-1 text-xs text-ink-muted">描述画面、优化提示词，然后生成图片。</p>
         </div>
-        <AppTextarea v-model="imageTestPrompt" :rows="5" auto-grow />
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-[11px] leading-relaxed text-ink-muted">先优化，再生成；敏感桥段会被修饰成更含蓄的镜头语言。</p>
-          <AppButton size="sm" variant="secondary" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="optimizeImageTestPrompt">
-            {{ imageOptimizing ? '优化中…' : '优化提示词' }}
-          </AppButton>
-        </div>
-        <p v-if="imageTestDraftParameterText" class="text-[11px] text-brand-300">
-          建议参数 · {{ imageTestDraftParameterText }}
-        </p>
-        <p v-if="imageTestDraftReason" class="rounded-lg bg-surface-sunken px-3 py-2 text-[11px] leading-relaxed text-ink-muted ring-1 ring-border-subtle">
-          优化说明：{{ imageTestDraftReason }}
-        </p>
-        <AppButton class="w-full" variant="gradient" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="runImageTest">
-          {{ imageTesting || imageGen.generating ? '生成中…' : '生成测试图' }}
-        </AppButton>
-        <div class="overflow-hidden rounded-xl bg-surface-sunken ring-1 ring-border-subtle" :style="{ aspectRatio: String(testImageAspect) }">
-          <img v-if="imageTestAsset" :src="imageTestAsset.url" class="h-full w-full object-cover" alt="" />
-          <div v-else class="flex h-full items-center justify-center px-4 text-center text-xs text-ink-muted">测试图会显示在这里</div>
+        <div class="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <div class="min-w-0 space-y-3">
+            <AppFormField label="画面描述" for="image-test-prompt">
+              <AppTextarea id="image-test-prompt" v-model="imageTestPrompt" :rows="5" auto-grow :max-height="220" />
+            </AppFormField>
+            <AppFormField label="扩写方向（选填）" for="image-optimization-direction">
+              <AppTextarea id="image-optimization-direction" v-model="optimizationDirection" :rows="2" placeholder="填写希望调整的画风、构图、色调或细节；留空则保留原意" />
+            </AppFormField>
+            <p class="text-[11px] leading-relaxed text-ink-muted">使用 Qwen3.8 优化提示词；扩写方向留空时保留原意。</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <AppButton size="sm" variant="secondary" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="optimizeImageTestPrompt">
+                {{ imageOptimizing ? '优化中…' : '优化提示词' }}
+              </AppButton>
+              <AppButton variant="gradient" size="sm" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="runImageTest">
+                {{ imageTesting || imageGen.generating ? '生成中…' : '生成测试图' }}
+              </AppButton>
+            </div>
+            <p v-if="imageTestDraftParameterText" class="text-[11px] text-brand-300">
+              建议参数 · {{ imageTestDraftParameterText }}
+            </p>
+            <p v-if="imageTestDraftReason" class="rounded-lg bg-surface-sunken px-3 py-2 text-[11px] leading-relaxed text-ink-muted ring-1 ring-border-subtle">
+              优化说明：{{ imageTestDraftReason }}
+            </p>
+          </div>
+          <div class="flex min-h-40 items-center justify-center overflow-hidden rounded-xl bg-surface-sunken ring-1 ring-border-subtle" :style="imageTestAsset ? { aspectRatio: String(testImageAspect), maxHeight: '420px' } : undefined">
+            <img v-if="imageTestAsset" :src="imageTestAsset.url" class="max-h-[420px] w-full object-contain" alt="生成结果" />
+            <div v-else class="px-4 py-8 text-center text-xs text-ink-muted">生成结果预览</div>
+          </div>
         </div>
       </AppCard>
     </div>
@@ -399,7 +389,7 @@ onMounted(async () => {
         </div>
         <AppButton size="sm" variant="secondary" @click="loadImageHistory">刷新</AppButton>
       </div>
-      <div v-if="imageHistory.length" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div v-if="imageHistory.length" class="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6 2xl:grid-cols-8">
         <a
           v-for="asset in imageHistory.slice(0, 20)"
           :key="asset.id"

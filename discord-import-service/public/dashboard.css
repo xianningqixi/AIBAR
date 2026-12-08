@@ -307,11 +307,12 @@ table {
 }
 
 .candidate-table { min-width: 1040px; }
-.candidate-table th:nth-child(2) { width: 28%; }
-.candidate-table th:nth-child(3) { width: 16%; }
-.candidate-table th:nth-child(4) { width: 20%; }
-.candidate-table th:nth-child(5) { width: 16%; }
-.candidate-table th:nth-child(6) { width: 16%; }
+.candidate-table th:nth-child(2) { width: 24%; }
+.candidate-table th:nth-child(3) { width: 12%; }
+.candidate-table th:nth-child(4) { width: 16%; }
+.candidate-table th:nth-child(5) { width: 12%; }
+.candidate-table th:nth-child(6) { width: 14%; }
+.candidate-table th:nth-child(7) { width: 18%; }
 .select-column { width: 48px; padding-right: 0; text-align: center; }
 .select-column input { width: 16px; height: 16px; accent-color: var(--accent); }
 .card-title { display: block; color: var(--blue); font-weight: 650; text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -474,3 +475,17 @@ tbody tr:last-child td { border-bottom: 0; }
   font-size: 11px;
   vertical-align: 1px;
 }
+
+.provenance-panel {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f5f8ff;
+  font-size: 13px;
+}
+.provenance-panel[hidden] { display: none; }
+.provenance-choice { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; cursor: pointer; }
+.provenance-choice input { flex: 0 0 auto; margin-top: 4px; }
+.provenance-panel p { margin: 8px 0; }
+.provenance-panel small { color: var(--muted); }

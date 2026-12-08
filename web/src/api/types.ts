@@ -41,6 +41,10 @@ export interface Character {
   chat_count?: number
   recent?: boolean
   shallow?: boolean
+  /** Server-computed identity of the complete card, independent of filename/favorite. */
+  content_hash?: string
+  /** Display-only story introduction; never used as a runtime character prompt. */
+  browse_summary?: string
 }
 
 export interface ChatMessage {
@@ -205,6 +209,7 @@ export type TtsSettings = {
 } & Record<TtsProvider, TtsProviderConfig>
 
 export type ImageGenProvider =
+  | 'shared'
   | 'auto'
   | 'openai'
   | 'novel'

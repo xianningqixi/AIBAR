@@ -50,7 +50,7 @@ const grouped = computed(() => {
 
 <template>
   <div class="relative">
-    <div ref="tablist" class="flex items-center gap-2 overflow-x-auto border-b border-border-subtle" role="tablist" :aria-label="ariaLabel || '页面选项'">
+    <div ref="tablist" class="flex items-center gap-2 overflow-x-auto overflow-y-hidden border-b border-border-subtle" role="tablist" :aria-label="ariaLabel || '页面选项'">
       <template v-for="item in grouped" :key="item.type === 'group' ? `g-${item.label}` : item.tab.key">
         <span
           v-if="item.type === 'group'"

@@ -29,12 +29,14 @@ import AppSpinner from '@/components/ui/AppSpinner.vue'
 import ModPicker from '@/components/mods/ModPicker.vue'
 import { analyzeCharacterRuntime } from '@/lib/characterRuntime'
 import { launchStCompatibility } from '@/lib/stCompatibility'
+import { useModelProfilesStore } from '@/stores/modelProfiles'
 
 const route = useRoute()
 const router = useRouter()
 const chars = useCharactersStore()
 const ui = useUiStore()
 const mods = useModsStore()
+const models = useModelProfilesStore()
 
 const avatar = computed(() => decodeURIComponent((route.params.avatar as string) || ''))
 const character = ref<Character | null>(null)
@@ -167,8 +169,12 @@ async function confirmCompatibilityLaunch() {
   if (!character.value || compatLaunching.value) return
   compatLaunching.value = true
   try {
+    await models.load()
+    const modelId = models.activeProfile.id
+    if (!modelId) throw new Error('暂无可用共享模型，请联系管理员配置模型')
     await launchStCompatibility(character.value, {
       chat: pendingCompatChat.value || undefined,
+      modelId,
     })
   } catch (e: unknown) {
     compatLaunching.value = false

@@ -63,6 +63,11 @@ const router = createRouter({
       component: () => import('@/pages/AccountPage.vue'),
     },
     {
+      path: '/telegram/chat/:avatar',
+      name: 'telegramChat',
+      component: () => import('@/pages/TelegramChatPage.vue'),
+    },
+    {
       path: '/chat/:avatar',
       name: 'chat',
       component: () => import('@/pages/ChatPage.vue'),
@@ -136,6 +141,7 @@ router.beforeEach(async (to) => {
   if (!session.booted) await session.boot()
 
   if (to.meta.publicOnly && session.authenticated) return { path: '/browse' }
+  if (to.name === 'register' && !session.registrationEnabled) return { path: '/login' }
   if (!to.meta.public && !session.authenticated) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }

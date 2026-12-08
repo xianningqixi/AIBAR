@@ -13,12 +13,12 @@ function normalizeCharacter(character: Character): Character {
 }
 
 export async function fetchCharacters(): Promise<Character[]> {
-  const chars = await apiPost('/api/characters/all')
+  const chars = await apiPost('/api/characters/all', { format: 'aibar-summary' })
   return Array.isArray(chars) ? chars.filter((c: Character) => c && c.name).map(normalizeCharacter) : []
 }
 
 export async function fetchCharacter(avatar: string): Promise<Character> {
-  return normalizeCharacter(await apiPost<Character>('/api/characters/get', { avatar_url: avatar }))
+  return normalizeCharacter(await apiPost<Character>('/api/characters/get', { avatar_url: avatar, format: 'aibar' }))
 }
 
 export async function createCharacter(data: Record<string, unknown>): Promise<unknown> {

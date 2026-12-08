@@ -1,0 +1,18 @@
+[Unit]
+Description=AIBAR Web HTTPS account login
+After=network-online.target aibar.service
+Wants=aibar.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/workDir/codex/aibar
+Environment="AIBAR_WEB_TLS_DIR=%h/workDir/codex/aibar/.runtime/security/aibar-web"
+ExecStart=%h/.local/bin/caddy run --config %h/workDir/codex/aibar/deploy/aibar-web.Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

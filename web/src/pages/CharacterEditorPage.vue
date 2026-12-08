@@ -101,7 +101,6 @@ const test = reactive({
 
 const {
   draft,
-  getDraftProfile,
   defaultDraftProfileId,
   selectDraftOption,
   useCustomDraftAnswer,
@@ -578,7 +577,6 @@ onBeforeUnmount(() => {
                   context-type="character"
                   :context-id="characterImageContextId"
                   action-label="生成并作为头像"
-                  :draft-profile="getDraftProfile()"
                   @generated="applyGeneratedAvatar"
                 />
                 <div class="rounded-xl border border-border-subtle bg-surface/45 p-4">

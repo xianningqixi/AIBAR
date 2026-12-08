@@ -89,7 +89,7 @@ export class StClient {
       } catch {
         // Keep the plain-text response.
       }
-      throw new Error(message || `ST ${url} failed (${response.status})`);
+      throw Object.assign(new Error(message || `ST ${url} failed (${response.status})`), { status: response.status });
     }
     const contentType = response.headers.get('content-type') || '';
     return contentType.includes('json') ? response.json() : response.text();

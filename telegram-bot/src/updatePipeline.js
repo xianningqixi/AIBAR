@@ -1,7 +1,15 @@
+export function updateActor(update) {
+  return update?.callback_query?.from || update?.message?.from;
+}
+
+export function updateChat(update) {
+  return update?.callback_query?.message?.chat || update?.message?.chat;
+}
+
 function defaultUpdateKeys(update, index) {
-  const userId = update?.message?.from?.id;
+  const userId = updateActor(update)?.id;
   if (userId !== undefined && userId !== null) return [`user:${userId}`];
-  const chatId = update?.message?.chat?.id;
+  const chatId = updateChat(update)?.id;
   if (chatId !== undefined && chatId !== null) return [`chat:${chatId}`];
   return [`update:${update?.update_id ?? index}`];
 }

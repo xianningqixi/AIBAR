@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useCharactersStore } from '@/stores/characters'
 import { useUiStore } from '@/stores/ui'
@@ -69,9 +69,19 @@ const worldInfoStore = useWorldInfoStore()
 const storiesStore = useStoriesStore()
 const worlds = computed(() => worldInfoStore.worlds)
 
-const selectedCharacter = computed<Character | null>(() => {
-  return chars.findCharacter(characterAvatar.value) || null
-})
+const selectedCharacter = ref<Character | null>(null)
+let characterSelectionVersion = 0
+watch(characterAvatar, async (avatar) => {
+  const version = ++characterSelectionVersion
+  selectedCharacter.value = null
+  if (!avatar) return
+  try {
+    const character = await chars.ensureFullCharacter(avatar)
+    if (version === characterSelectionVersion) selectedCharacter.value = character
+  } catch (error: unknown) {
+    if (version === characterSelectionVersion) ui.addToast(`读取角色失败：${getApiErrorMessage(error)}`, 'error')
+  }
+}, { immediate: true })
 
 const assistantOpening = computed(() => {
   if (!useCharGreeting.value) return customAssistantOpening.value.trim()
@@ -136,7 +146,6 @@ function currentStoryDraftForm() {
 
 const {
   draft,
-  getDraftProfile,
   defaultDraftProfileId,
   selectDraftOption,
   useCustomDraftAnswer,
@@ -255,6 +264,7 @@ onMounted(async () => {
     loadingStory.value = true
     try {
       const existing = await getStory(editId.value)
+      await chars.ensureFullCharacter(existing.characterAvatar)
       fillFromStory(existing)
     } catch (e: unknown) {
       ui.addToast(`加载故事失败：${getApiErrorMessage(e)}`, 'error')
@@ -264,6 +274,15 @@ onMounted(async () => {
     }
   } else if (!characterAvatar.value && chars.characters.length) {
     characterAvatar.value = chars.characters[0].avatar
+  }
+  if (characterAvatar.value) {
+    const initialAvatar = characterAvatar.value
+    try {
+      const character = await chars.ensureFullCharacter(initialAvatar)
+      if (characterAvatar.value === initialAvatar) selectedCharacter.value = character
+    } catch {
+      // 角色选择监听器负责展示读取错误。
+    }
   }
   markStorySaved()
 })
@@ -507,7 +526,6 @@ function inheritCharacterCover() {
                 context-type="story"
                 :context-id="storyImageContextId"
                 action-label="生成并设为封面"
-                :draft-profile="getDraftProfile()"
                 @generated="applyStoryCover"
               />
               <div class="rounded-xl border border-border-subtle bg-surface/45 p-4">

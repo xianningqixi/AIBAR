@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isAuthorizedBearer } from './auth.js';
+import { assertBrowserAvailable } from './browser.js';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const publicDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -87,11 +88,13 @@ async function readJson(request) {
 }
 
 function jobRoute(pathname) {
-    const match = pathname.match(/^\/api\/v1\/jobs\/([^/]+)(?:\/(claim|catalog|passes|complete|manifest|delivered|workflow|import-item|fail))?$/);
+    const match = pathname.match(/^\/api\/v1\/jobs\/([^/]+)(?:\/(claim|catalog|passes|complete|manifest|delivered|workflow|import-item|import-items|verify-item|fail))?$/);
     return match ? { id: decodeURIComponent(match[1]), action: match[2] || '' } : null;
 }
 
-export function createHttpServer(service, config, workerLauncher = null) {
+export function createHttpServer(service, config, workerLauncher = null, {
+    checkBrowser = () => assertBrowserAvailable(config.browserCdpUrl),
+} = {}) {
     const dashboardClients = new Set();
     let dashboardActionStarting = false;
     const dashboardSnapshot = () => ({
@@ -154,6 +157,10 @@ export function createHttpServer(service, config, workerLauncher = null) {
             if (request.method === 'GET' && url.pathname === '/api/v1/dashboard') {
                 return json(response, 200, dashboardSnapshot());
             }
+            if (request.method === 'GET' && url.pathname === '/api/v1/dashboard/browser') {
+                await checkBrowser();
+                return json(response, 200, { ok: true });
+            }
             if (request.method === 'GET' && url.pathname === '/api/v1/dashboard/events') {
                 response.writeHead(200, eventStreamHeaders());
                 dashboardClients.add(response);
@@ -168,6 +175,7 @@ export function createHttpServer(service, config, workerLauncher = null) {
                 dashboardActionStarting = true;
                 let job;
                 try {
+                    await checkBrowser();
                     job = await service.trigger(body);
                     try {
                         await workerLauncher.launch(job.id, 'sync');
@@ -188,6 +196,7 @@ export function createHttpServer(service, config, workerLauncher = null) {
                 dashboardActionStarting = true;
                 const jobId = decodeURIComponent(dashboardImportRoute[1]);
                 try {
+                    await checkBrowser();
                     const job = await service.requestImport(jobId, body);
                     try {
                         await workerLauncher.launch(jobId, 'import');
@@ -207,12 +216,13 @@ export function createHttpServer(service, config, workerLauncher = null) {
             // 发布受阻或 Worker 中途退出后，用已持久化的 importRequest 重启一次性发布 Worker。
             const dashboardResumeRoute = url.pathname.match(/^\/api\/v1\/dashboard\/jobs\/([^/]+)\/import-resume$/);
             if (request.method === 'POST' && dashboardResumeRoute) {
-                await readJson(request);
+                const body = await readJson(request);
                 requireLauncher();
                 dashboardActionStarting = true;
                 const jobId = decodeURIComponent(dashboardResumeRoute[1]);
                 try {
-                    const job = service.resumeImport(jobId);
+                    await checkBrowser();
+                    const job = await service.resumeImport(jobId, body);
                     try {
                         await workerLauncher.launch(jobId, 'import');
                     } catch (error) {
@@ -251,7 +261,7 @@ export function createHttpServer(service, config, workerLauncher = null) {
             }
             if (request.method === 'POST' && url.pathname === '/api/v1/worker/heartbeat') {
                 const body = await readJson(request);
-                return respondMutation(response, 200, async () => service.reportWorker(body));
+                return await respondMutation(response, 200, async () => service.reportWorker(body));
             }
 
             const route = jobRoute(url.pathname);
@@ -263,14 +273,17 @@ export function createHttpServer(service, config, workerLauncher = null) {
             if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed' });
 
             const body = await readJson(request);
-            if (route.action === 'claim') return respondMutation(response, 200, () => service.claim(route.id, body.workerId));
-            if (route.action === 'catalog') return respondMutation(response, 200, () => service.recordCatalog(route.id, body));
-            if (route.action === 'passes') return respondMutation(response, 200, () => service.recordPass(route.id, body));
-            if (route.action === 'complete') return respondMutation(response, 200, () => service.complete(route.id));
-            if (route.action === 'delivered') return respondMutation(response, 200, () => service.markDelivered(route.id, body));
-            if (route.action === 'workflow') return respondMutation(response, 200, () => service.updateWorkflow(route.id, body));
-            if (route.action === 'import-item') return respondMutation(response, 200, () => service.updateImportItem(route.id, body));
-            if (route.action === 'fail') return respondMutation(response, 200, () => service.fail(route.id, body.error));
+            // await 让异步校验/落盘错误进入下方 catch，避免未处理拒绝导致服务退出。
+            if (route.action === 'claim') return await respondMutation(response, 200, () => service.claim(route.id, body.workerId));
+            if (route.action === 'catalog') return await respondMutation(response, 200, () => service.recordCatalog(route.id, body));
+            if (route.action === 'passes') return await respondMutation(response, 200, () => service.recordPass(route.id, body));
+            if (route.action === 'complete') return await respondMutation(response, 200, () => service.complete(route.id));
+            if (route.action === 'delivered') return await respondMutation(response, 200, () => service.markDelivered(route.id, body));
+            if (route.action === 'workflow') return await respondMutation(response, 200, () => service.updateWorkflow(route.id, body));
+            if (route.action === 'import-item') return await respondMutation(response, 200, () => service.updateImportItem(route.id, body));
+            if (route.action === 'import-items') return await respondMutation(response, 200, () => service.updateImportItems(route.id, body));
+            if (route.action === 'verify-item') return await respondMutation(response, 200, () => service.verifyImportItem(route.id, body));
+            if (route.action === 'fail') return await respondMutation(response, 200, () => service.fail(route.id, body.error));
             return json(response, 404, { error: 'Route not found' });
         } catch (error) {
             const status = Number.isInteger(error.statusCode) ? error.statusCode : 400;
