@@ -69,3 +69,19 @@ it('普通卡通过选择开局继续；缺失简介时不会展示原始模型�
   await wrapper.findAll('button').find(button => button.text() === '选择开局')!.trigger('click')
   expect(wrapper.emitted('start')).toHaveLength(1)
 })
+
+it('已有历史对话时优先提供继续上次对话并保留新建对话入口', async () => {
+  const native = { ...card, browse_summary: '', data: { name: card.name, first_mes: '欢迎来到雾海。' } }
+  const latestChat = { file_name: 'fog - 20261208.jsonl', avatar: 'fog.png', last_mes: Date.now() - 60_000 }
+  const wrapper = render({
+    character: native,
+    analysis: analyzeCharacterRuntime(native),
+    latestChat,
+    chatCount: 3,
+  })
+  expect(wrapper.text()).toContain('已有 3 段对话')
+  await wrapper.findAll('button').find(button => button.text() === '继续上次对话')!.trigger('click')
+  expect(wrapper.emitted('resume')).toEqual([[latestChat]])
+  await wrapper.findAll('button').find(button => button.text() === '新建对话')!.trigger('click')
+  expect(wrapper.emitted('start')).toHaveLength(1)
+})

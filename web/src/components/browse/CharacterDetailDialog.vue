@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DOMPurify from 'dompurify'
-import type { Character } from '@/api/types'
+import type { Character, ChatEntry } from '@/api/types'
 import type { CharacterRuntimeAnalysis } from '@/lib/characterRuntime'
 import { characterCover, getCharacterBrowseSummary, getCharacterTags } from '@/lib/characterMeta'
+import { formatRelative } from '@/lib/format'
 import { characterGreetings } from '@/lib/storyFromCharacter'
 import StCompatibilityNotice from '@/components/chat/StCompatibilityNotice.vue'
 import ResourceCover from '@/components/ui/ResourceCover.vue'
@@ -14,6 +15,8 @@ const props = defineProps<{
   modelValue: boolean
   character: Character | null
   analysis: CharacterRuntimeAnalysis | null
+  latestChat?: ChatEntry | null
+  chatCount?: number
   loading?: boolean
   error?: string
   busy?: boolean
@@ -22,12 +25,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   start: []
+  resume: [entry: ChatEntry]
   retry: []
 }>()
 
 const summary = computed(() => props.character ? getCharacterBrowseSummary(props.character) : '')
 const tags = computed(() => props.character ? [...new Set(getCharacterTags(props.character))] : [])
 const greetingCount = computed(() => characterGreetings(props.character).length)
+const canLaunch = computed(() => Boolean(props.character && props.analysis && !props.loading && !props.error && !props.busy))
 const authorNotes = computed(() => {
   const notes = props.character?.data?.creator_notes || ''
   // Author notes may contain HTML. Show the complete text without running card code.
@@ -41,7 +46,11 @@ function close(open: boolean) {
 }
 
 function start() {
-  if (props.character && props.analysis && !props.loading && !props.error && !props.busy) emit('start')
+  if (canLaunch.value) emit('start')
+}
+
+function resumeLatest() {
+  if (canLaunch.value && props.latestChat) emit('resume', props.latestChat)
 }
 </script>
 
@@ -50,7 +59,7 @@ function start() {
     <div v-if="character" class="space-y-5" data-testid="character-details">
       <div class="grid items-start gap-4 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-6">
         <ResourceCover
-          :src="characterCover(character.avatar)" :title="character.name" eager
+          :src="characterCover(character.avatar, 'cover', character.content_hash || character.date_added)" :title="character.name" eager
           class="aspect-square w-28 rounded-xl sm:w-full"
         />
         <div class="min-w-0 space-y-3">
@@ -62,6 +71,12 @@ function start() {
             <div v-if="character.data?.creator" class="min-w-0 break-words"><dt class="inline">作者：</dt><dd class="inline">{{ character.data.creator }}</dd></div>
             <div v-if="character.data?.character_version" class="min-w-0 break-words"><dt class="inline">版本：</dt><dd class="inline">{{ character.data.character_version }}</dd></div>
             <div v-if="greetingCount"><dt class="sr-only">预置开局</dt><dd>{{ greetingCount }} 个开局</dd></div>
+            <div v-if="latestChat">
+              <dt class="sr-only">最近对话</dt>
+              <dd class="text-brand-300">
+                已有 {{ chatCount && chatCount > 1 ? `${chatCount} 段` : '' }}对话 · 上次 {{ formatRelative(latestChat.last_mes) }}
+              </dd>
+            </div>
           </dl>
           <section aria-label="故事介绍">
             <h5 class="text-sm font-semibold text-ink-primary">故事介绍</h5>
@@ -86,6 +101,14 @@ function start() {
     <template #footer>
       <AppButton variant="secondary" :disabled="busy" @click="close(false)">返回探索</AppButton>
       <AppButton v-if="error" @click="emit('retry')">重新读取</AppButton>
+      <template v-else-if="latestChat && !loading && character && analysis">
+        <AppButton variant="secondary" :disabled="!canLaunch" @click="start">
+          {{ analysis.requiresCompatibility ? '新建 ST 兼容对话' : '新建对话' }}
+        </AppButton>
+        <AppButton variant="gradient" :disabled="!canLaunch" @click="resumeLatest">
+          {{ busy ? '正在进入…' : analysis.requiresCompatibility ? '继续上次对话（ST 兼容）' : '继续上次对话' }}
+        </AppButton>
+      </template>
       <AppButton v-else variant="gradient" :disabled="loading || busy || !character || !analysis" @click="start">
         {{ busy ? '正在进入…' : loading ? '正在读取卡片…' : analysis?.requiresCompatibility ? '确认并进入 ST 兼容模式' : '选择开局' }}
       </AppButton>

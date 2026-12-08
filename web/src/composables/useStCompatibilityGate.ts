@@ -62,10 +62,10 @@ export function useStCompatibilityGate() {
   }
 
   /** 详情弹窗已展示兼容说明并取得确认，直接交接，避免再次弹出相同提示。 */
-  async function launchCharacter(nextCharacter: Character) {
+  async function launchCharacter(nextCharacter: Character, chat = '') {
     if (launching.value) return
     character.value = nextCharacter
-    pendingChat.value = ''
+    pendingChat.value = chat.replace(/\.jsonl$/i, '')
     await confirmLaunch()
   }
 

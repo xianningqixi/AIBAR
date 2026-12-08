@@ -25,6 +25,11 @@ import { getApiErrorMessage } from '@/api/client'
 import { useRecentChatsStore } from '@/stores/recentChats'
 import { formatRelative, stripJsonlName } from '@/lib/format'
 import { getCharacterBrowseSummary, getCharacterTags } from '@/lib/characterMeta'
+import {
+  findLatestChatForCharacter,
+  uniqueBrowseStories,
+  uniqueRecentChatsByCharacter,
+} from '@/lib/browseCharacters'
 import { createChatFromCharacter } from '@/lib/storyStart'
 import { analyzeCharacterRuntime } from '@/lib/characterRuntime'
 import { useStCompatibilityGate } from '@/composables/useStCompatibilityGate'
@@ -39,7 +44,7 @@ const models = useModelProfilesStore()
 const session = useSessionStore()
 
 const storiesStore = useStoriesStore()
-const stories = computed(() => storiesStore.stories)
+const stories = computed(() => uniqueBrowseStories(storiesStore.stories, store.list))
 const recentStore = useRecentChatsStore()
 const chatEntries = computed(() => recentStore.entries)
 const chatsLoading = computed(() => recentStore.loading)
@@ -64,6 +69,7 @@ const detailError = ref('')
 let detailRequest = 0
 const detailAnalysis = computed(() => detailCharacter.value && !detailLoading.value && !detailError.value
   ? analyzeCharacterRuntime(detailCharacter.value) : null)
+const detailLatestChatInfo = computed(() => findLatestChatForCharacter(detailCharacter.value, chatEntries.value, store.list))
 const modelPickerOpen = ref(false)
 const searchQuery = ref('')
 const {
@@ -270,6 +276,26 @@ async function continueCharacterDetails() {
   startDialogOpen.value = true
 }
 
+async function resumeCharacterDetails(entry: ChatEntry) {
+  if (!entry.avatar || compatLaunching.value) return
+  if (detailAnalysis.value?.requiresCompatibility) {
+    try {
+      const target = entry.avatar === detailCharacter.value?.avatar
+        ? detailCharacter.value
+        : await store.ensureFullCharacter(entry.avatar)
+      await launchCompatibilityCharacter(target, entry.file_name)
+    } catch (e: unknown) {
+      ui.addToast(`读取角色卡失败：${getApiErrorMessage(e)}`, 'error')
+    }
+    return
+  }
+  detailOpen.value = false
+  router.push({
+    path: `/chat/${encodeURIComponent(entry.avatar)}`,
+    query: { chat: stripJsonlName(entry.file_name) },
+  })
+}
+
 function retryCharacterDetails() {
   if (detailCharacter.value) void openCharacter(detailCharacter.value)
 }
@@ -372,7 +398,7 @@ const sortedChats = computed(() =>
   [...chatEntries.value].sort((a, b) => toTimestamp(b.last_mes) - toTimestamp(a.last_mes)),
 )
 
-const recentChats = computed(() => sortedChats.value.slice(0, 12))
+const recentChats = computed(() => uniqueRecentChatsByCharacter(sortedChats.value, store.list, 12))
 
 // 用 string 而非字面量联合：AppSelect 的 v-model 只回传 string
 const charSort = ref<string>('smart')
@@ -568,7 +594,15 @@ onMounted(() => { void loadBrowseData() })
                 />
                 <div v-else class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500/30 to-accent-500/20 text-xl ring-1 ring-border-subtle">💬</div>
                 <div class="min-w-0 flex-1">
-                  <p class="truncate text-sm font-semibold text-ink-primary">{{ getChatCharacterName(entry) }}</p>
+                  <div class="flex items-center gap-1.5">
+                    <p class="min-w-0 flex-1 truncate text-sm font-semibold text-ink-primary">{{ getChatCharacterName(entry) }}</p>
+                    <span
+                      v-if="entry.chatCount > 1"
+                      class="shrink-0 rounded-full bg-brand-500/12 px-1.5 py-0.5 text-[10px] font-medium text-brand-300"
+                    >
+                      {{ entry.chatCount }}段
+                    </span>
+                  </div>
                   <p class="truncate text-xs text-ink-muted"><span class="md:hidden">继续上次的对话</span><span class="hidden md:inline">{{ entry.mes || '继续上次的对话' }}</span></p>
                   <p class="mt-0.5 hidden text-[11px] text-ink-muted md:block">{{ formatRelative(entry.last_mes) }}</p>
                 </div>
@@ -825,10 +859,13 @@ onMounted(() => { void loadBrowseData() })
         v-model="detailOpen"
         :character="detailCharacter"
         :analysis="detailAnalysis"
+        :latest-chat="detailLatestChatInfo.latest"
+        :chat-count="detailLatestChatInfo.count"
         :loading="detailLoading"
         :error="detailError"
         :busy="compatLaunching"
         @start="continueCharacterDetails"
+        @resume="resumeCharacterDetails"
         @retry="retryCharacterDetails"
       />
       <CharacterStartDialog

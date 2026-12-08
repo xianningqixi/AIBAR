@@ -95,6 +95,8 @@ export interface StoryCard {
   modelProfileId?: string
   createdAt?: string
   updatedAt?: string
+  sourceCommunityWorkId?: string
+  sourceCommunityVersionId?: string
 }
 
 export interface ModelProfile {
