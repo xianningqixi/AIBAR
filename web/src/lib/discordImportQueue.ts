@@ -294,7 +294,18 @@ export function isDiscordCdnPreviewUrl(value: string): boolean {
 
 function isPrivateWebAppHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
+  if (
+    !host
+    || !host.includes('.')
+    || host === 'localhost'
+    || host.endsWith('.localhost')
+    || host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host.endsWith('.lan')
+    || host.endsWith('.home.arpa')
+  ) {
+    return true
+  }
 
   if (host.includes(':')) {
     return host === '::'
@@ -308,16 +319,21 @@ function isPrivateWebAppHostname(hostname: string): boolean {
   if (ipv4.length !== 4 || ipv4.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false
   return ipv4[0] === 0
     || ipv4[0] === 10
+    || (ipv4[0] === 100 && ipv4[1] >= 64 && ipv4[1] <= 127)
     || ipv4[0] === 127
     || (ipv4[0] === 169 && ipv4[1] === 254)
     || (ipv4[0] === 172 && ipv4[1] >= 16 && ipv4[1] <= 31)
     || (ipv4[0] === 192 && ipv4[1] === 168)
+    || (ipv4[0] === 198 && (ipv4[1] === 18 || ipv4[1] === 19))
+    || ipv4[0] >= 224
 }
 
-export function isSafeWebAppLaunchUrl(value: string): boolean {
+export function isSafeWebAppLaunchUrl(value: string, hostOrigin?: string): boolean {
   if (!value || value.length > MAX_WEB_APP_URL_LENGTH) return false
   try {
     const url = new URL(value)
+    const currentOrigin = hostOrigin ?? (typeof window !== 'undefined' ? window.location?.origin : '')
+    if (currentOrigin && url.origin === currentOrigin) return false
     return url.protocol === 'https:'
       && !url.username
       && !url.password

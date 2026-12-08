@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
 import { useCharactersStore } from '@/stores/characters'
 import { useModsStore } from '@/stores/mods'
+import { useCommunityCatalogStore } from '@/stores/communityCatalog'
 import { useUiStore } from '@/stores/ui'
 import { fetchCharacter } from '@/api/characters'
 import { invalidateSettingsCache } from '@/api/settings'
@@ -42,6 +43,7 @@ const router = useRouter()
 const session = useSessionStore()
 const chars = useCharactersStore()
 const mods = useModsStore()
+const catalog = useCommunityCatalogStore()
 const models = useModelProfilesStore()
 const ui = useUiStore()
 const work = ref<CommunityWorkDetail | null>(null)
@@ -128,6 +130,7 @@ async function toggleFavorite() {
     const updated = await setCommunityFavorite(previous.id, !previous.favorite)
     if (epoch !== pageEpoch) return
     work.value = { ...work.value, ...updated }
+    catalog.syncWork(updated)
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
     work.value = previous
@@ -144,6 +147,7 @@ async function rate(score: number) {
     const updated = await rateCommunityWork(work.value.id, score)
     if (epoch !== pageEpoch) return
     work.value = { ...work.value, ...updated }
+    catalog.syncWork(updated)
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
     ui.addToast(`评分失败：${getApiErrorMessage(e)}`, 'error')
@@ -159,6 +163,7 @@ async function submitComment() {
     if (epoch !== pageEpoch || !work.value) return
     work.value.comments.unshift(created)
     work.value.commentCount += 1
+    catalog.syncWork({ id: work.value.id, commentCount: work.value.commentCount })
     comment.value = ''
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
@@ -179,6 +184,7 @@ async function removeComment(id: string) {
     if (epoch !== pageEpoch || !work.value) return
     work.value.comments = work.value.comments.filter(item => item.id !== id)
     work.value.commentCount = Math.max(0, work.value.commentCount - 1)
+    catalog.syncWork({ id: work.value.id, commentCount: work.value.commentCount })
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
     ui.addToast(`删除评论失败：${getApiErrorMessage(e)}`, 'error')
@@ -194,6 +200,7 @@ async function toggleVisibility() {
     const updated = await setCommunityWorkStatus(work.value.id, status)
     if (epoch !== pageEpoch) return
     work.value = { ...work.value, ...updated }
+    catalog.syncWork(updated)
     ui.addToast(status === 'hidden' ? '作品已下架' : '作品已重新上架', 'success')
   } catch (error: unknown) {
     if (epoch !== pageEpoch) return
@@ -213,6 +220,7 @@ async function removeWork() {
   try {
     await deleteCommunityWork(target.id)
     if (epoch !== pageEpoch) return
+    catalog.removeWork(target.id)
     ui.addToast('社区作品已删除', 'success')
     await router.replace('/hub')
   } catch (error: unknown) {

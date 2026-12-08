@@ -320,4 +320,30 @@ test('the HTTP API stays loopback-oriented and requires JSON POST bodies', async
     });
     assert.equal(workerCannotTrigger.status, 404);
     assert.equal(triggerCount, 1);
+
+    // 跨站浏览器请求（Origin 不匹配或 Sec-Fetch-Site: cross-site）即使 Host 为回环也必须被拒绝。
+    const crossSiteFetch = await fetch(`${baseUrl}/api/v1/dashboard/trigger`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Sec-Fetch-Site': 'cross-site',
+        },
+        body: '{}',
+    });
+    assert.equal(crossSiteFetch.status, 403);
+
+    const mismatchedOrigin = await new Promise((resolve, reject) => {
+        const req = http.request(`${baseUrl}/api/v1/dashboard/trigger`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                origin: 'https://evil.example',
+            },
+        }, resolve);
+        req.on('error', reject);
+        req.end('{}');
+    });
+    assert.equal(mismatchedOrigin.statusCode, 403);
+    mismatchedOrigin.resume();
+    assert.equal(triggerCount, 1);
 });

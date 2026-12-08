@@ -7,6 +7,8 @@ import { isAuthorizedBearer } from './auth.js';
 import { assertBrowserAvailable } from './browser.js';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_DASHBOARD_SSE_CLIENTS = 16;
+const DASHBOARD_SSE_HEARTBEAT_MS = 25_000;
 const publicDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const DASHBOARD_ASSETS = new Map([
     ['/', { contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(publicDirectory, 'index.html')) }],
@@ -60,6 +62,36 @@ function isLoopbackHost(hostHeader) {
     }
 }
 
+// 阻断跨站页面对本地无 token 控制台接口发起的浏览器请求（CSRF / 跨端口读取）。
+function assertSameOriginBrowserRequest(request) {
+    const secFetchSite = String(request.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+        const error = new Error('Cross-site dashboard request rejected');
+        error.statusCode = 403;
+        throw error;
+    }
+    const originHeader = request.headers.origin;
+    if (originHeader !== undefined) {
+        let parsedOrigin;
+        try {
+            parsedOrigin = new URL(String(originHeader));
+        } catch {
+            const error = new Error('Cross-origin dashboard request rejected');
+            error.statusCode = 403;
+            throw error;
+        }
+        if (
+            parsedOrigin.protocol !== 'http:'
+            || !isLoopbackHost(parsedOrigin.host)
+            || parsedOrigin.host.toLowerCase() !== String(request.headers.host || '').toLowerCase()
+        ) {
+            const error = new Error('Cross-origin dashboard request rejected');
+            error.statusCode = 403;
+            throw error;
+        }
+    }
+}
+
 async function readJson(request) {
     const mediaType = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
     if (mediaType !== 'application/json') {
@@ -96,6 +128,28 @@ export function createHttpServer(service, config, workerLauncher = null, {
     checkBrowser = () => assertBrowserAvailable(config.browserCdpUrl),
 } = {}) {
     const dashboardClients = new Set();
+    let dashboardHeartbeatTimer = null;
+    const syncDashboardHeartbeat = () => {
+        if (dashboardClients.size > 0 && !dashboardHeartbeatTimer) {
+            dashboardHeartbeatTimer = setInterval(() => {
+                for (const client of dashboardClients) {
+                    try {
+                        client.write(': ping\n\n');
+                    } catch {
+                        dashboardClients.delete(client);
+                    }
+                }
+                if (dashboardClients.size === 0 && dashboardHeartbeatTimer) {
+                    clearInterval(dashboardHeartbeatTimer);
+                    dashboardHeartbeatTimer = null;
+                }
+            }, DASHBOARD_SSE_HEARTBEAT_MS);
+            dashboardHeartbeatTimer.unref?.();
+        } else if (dashboardClients.size === 0 && dashboardHeartbeatTimer) {
+            clearInterval(dashboardHeartbeatTimer);
+            dashboardHeartbeatTimer = null;
+        }
+    };
     let dashboardActionStarting = false;
     const dashboardSnapshot = () => ({
         ...service.dashboardSnapshot(),
@@ -154,6 +208,9 @@ export function createHttpServer(service, config, workerLauncher = null, {
             if (request.method === 'GET' && url.pathname === '/health') {
                 return json(response, 200, { ok: true, service: 'aibar-discord-import', now: new Date().toISOString() });
             }
+            if (url.pathname.startsWith('/api/v1/dashboard')) {
+                assertSameOriginBrowserRequest(request);
+            }
             if (request.method === 'GET' && url.pathname === '/api/v1/dashboard') {
                 return json(response, 200, dashboardSnapshot());
             }
@@ -162,10 +219,17 @@ export function createHttpServer(service, config, workerLauncher = null, {
                 return json(response, 200, { ok: true });
             }
             if (request.method === 'GET' && url.pathname === '/api/v1/dashboard/events') {
+                if (dashboardClients.size >= MAX_DASHBOARD_SSE_CLIENTS) {
+                    return json(response, 429, { error: 'Too many open dashboard event streams' });
+                }
                 response.writeHead(200, eventStreamHeaders());
                 dashboardClients.add(response);
+                syncDashboardHeartbeat();
                 sendDashboardSnapshot(response);
-                request.once('close', () => dashboardClients.delete(response));
+                request.once('close', () => {
+                    dashboardClients.delete(response);
+                    syncDashboardHeartbeat();
+                });
                 return;
             }
             // 控制台只公开低敏感的操作入口；每次明确点击启动一个临时 Worker。
@@ -292,6 +356,10 @@ export function createHttpServer(service, config, workerLauncher = null, {
     });
     server.once('close', () => {
         workerLauncher?.off('change', onWorkerChange);
+        if (dashboardHeartbeatTimer) {
+            clearInterval(dashboardHeartbeatTimer);
+            dashboardHeartbeatTimer = null;
+        }
         for (const client of dashboardClients) client.end();
         dashboardClients.clear();
     });

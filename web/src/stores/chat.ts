@@ -28,12 +28,14 @@ import { usePresetsStore } from './presets'
 import { usePersonasStore } from './personas'
 import { useUiStore } from './ui'
 
-type GenerationOptions = {
-  extraMessages?: ChatMessage[]
-  appendToIndex?: number
-  swipes?: string[]
-  updateMemory?: boolean
-}
+  type GenerationOptions = {
+    extraMessages?: ChatMessage[]
+    appendToIndex?: number
+    insertAtIndex?: number
+    restoreSnapshot?: ChatMessage
+    swipes?: string[]
+    updateMemory?: boolean
+  }
 
 export const useChatStore = defineStore('chat', () => {
   let accountEpoch = 0
@@ -68,6 +70,7 @@ export const useChatStore = defineStore('chat', () => {
 
   const isStreaming = computed(() => streaming.value.active)
   const streamingContent = computed(() => streaming.value.partial.content)
+  const streamingReasoning = computed(() => streaming.value.partial.reasoning || '')
   const memorySummary = computed(() => getMemoryState().summary)
   const memoryUpdatedAt = computed(() => getMemoryState().updatedAt)
   const memoryMessageCount = computed(() => getMemoryState().messageCount)
@@ -145,14 +148,22 @@ export const useChatStore = defineStore('chat', () => {
 
     const profiles = useModelProfilesStore()
     const presets = usePresetsStore()
-    const metadataProfile = profiles.getProfile(getMetadataProfileId())
-    selectedProfileId.value = metadataProfile?.enabled !== false
-      ? metadataProfile?.id || profiles.activeProfileId
-      : profiles.activeProfileId
+    const savedProfileId = getMetadataProfileId()
+    const metadataProfile = profiles.getProfile(savedProfileId)
+    if (metadataProfile && metadataProfile.enabled !== false) {
+      selectedProfileId.value = metadataProfile.id
+    } else if (!profiles.loaded && savedProfileId) {
+      // 模型列表尚未加载完成时保留存档原有的 profileId，避免并发竞态将其抹空。
+      selectedProfileId.value = savedProfileId
+    } else {
+      selectedProfileId.value = profiles.activeProfileId
+    }
     selectedPresetId.value = getMetadataPresetId() || presets.activePresetId
     selectedWorld.value = getMetadataWorld() || resolveCharacterWorld(char)
     selectedModIds.value = getMetadataModIds()
-    writeMetadataProfileId(selectedProfileId.value)
+    if (profiles.loaded || !savedProfileId) {
+      writeMetadataProfileId(selectedProfileId.value)
+    }
     writeMetadataPresetId(selectedPresetId.value)
     writeMetadataWorld(selectedWorld.value)
     writeMetadataModIds(selectedModIds.value)
@@ -499,7 +510,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function runGeneration(options: GenerationOptions = {}) {
-    if (!character.value) return
+    if (!character.value || streaming.value.active) return
     const requestId = ++generationRequestId
     const epoch = accountEpoch
     const activeChatEpoch = chatEpoch
@@ -509,51 +520,7 @@ export const useChatStore = defineStore('chat', () => {
       && activeChatEpoch === chatEpoch
     )
 
-    const config = selectedProfile.value
-    const sourceMessages = options.extraMessages?.length
-      ? [...messages.value, ...options.extraMessages]
-      : messages.value
-
-    const modsStore = useModsStore()
-    if (!modsStore.loaded) await modsStore.load()
-    if (!isCurrentRequest()) return
-    const globalEnabled = modsStore.mods.filter((m) => m.enabled)
-    const localMods = modsStore.getModsByIds(selectedModIds.value).map((m) => ({ ...m, enabled: true }))
-    const seen = new Set<string>()
-    const allMods = [...globalEnabled, ...localMods].filter((m) => {
-      if (seen.has(m.id)) return false
-      seen.add(m.id)
-      return true
-    })
-
-    const effectiveCharacter = getEffectiveCharacter() || character.value
-
-    let worldInfoText = ''
-    try {
-      worldInfoText = await getMatchedWorldInfo(selectedWorld.value, effectiveCharacter, sourceMessages)
-    } catch (e) {
-      console.warn('World info scan failed', e)
-    }
-    if (!isCurrentRequest()) return
-
-    const persona = getGenerationPersona()
-    // 本轮直接使用已存下来的记忆；新的整理在回复结束后异步进行
-    const memorySummaryForPrompt = getMemoryState().summary
-
-    if (!isCurrentRequest()) return
-
-    const payload = buildGeneratePayload(
-      config,
-      effectiveCharacter,
-      sourceMessages,
-      worldInfoText,
-      allMods,
-      selectedPreset.value,
-      persona.name,
-      persona.description,
-      memorySummaryForPrompt,
-    )
-
+    // 同步加锁并注册 AbortController，消除加载 MOD / 世界书期间的双击竞态空窗。
     const controller = new AbortController()
     streaming.value = {
       active: true,
@@ -561,8 +528,54 @@ export const useChatStore = defineStore('chat', () => {
       partial: { content: '' },
     }
 
+    const config = selectedProfile.value
+    let effectiveCharacter: Character = character.value
+    let persona = getGenerationPersona()
     let reasoningContent = ''
+
     try {
+      const sourceMessages = options.extraMessages?.length
+        ? [...messages.value, ...options.extraMessages]
+        : messages.value
+
+      const modsStore = useModsStore()
+      if (!modsStore.loaded) await modsStore.load()
+      if (!isCurrentRequest() || controller.signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
+      const globalEnabled = modsStore.mods.filter((m) => m.enabled)
+      const localMods = modsStore.getModsByIds(selectedModIds.value).map((m) => ({ ...m, enabled: true }))
+      const seen = new Set<string>()
+      const allMods = [...globalEnabled, ...localMods].filter((m) => {
+        if (seen.has(m.id)) return false
+        seen.add(m.id)
+        return true
+      })
+
+      effectiveCharacter = getEffectiveCharacter() || character.value
+
+      let worldInfoText = ''
+      try {
+        worldInfoText = await getMatchedWorldInfo(selectedWorld.value, effectiveCharacter, sourceMessages)
+      } catch (e) {
+        console.warn('World info scan failed', e)
+      }
+      if (!isCurrentRequest() || controller.signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
+
+      persona = getGenerationPersona()
+      // 本轮直接使用已存下来的记忆；新的整理在回复结束后异步进行
+      const memorySummaryForPrompt = getMemoryState().summary
+
+      const payload = buildGeneratePayload(
+        config,
+        effectiveCharacter,
+        sourceMessages,
+        worldInfoText,
+        allMods,
+        selectedPreset.value,
+        persona.name,
+        persona.description,
+        memorySummaryForPrompt,
+      )
+
       for await (const evt of generateReplyStream(payload, controller.signal)) {
         if (!isCurrentRequest()) return
         if (evt.content) {
@@ -595,10 +608,15 @@ export const useChatStore = defineStore('chat', () => {
         )
       }
 
-      // 已收到的部分内容仍然保留；没有部分内容时恢复重新生成前的 swipes
+      // 已收到的部分内容仍然保留；没有部分内容时按原位置与完整快照恢复重新生成前的消息
       const partial = streaming.value.partial.content.trim()
       if (partial) {
-        commitAssistantContent(`${partial}\n\n[中断]`, options)
+        commitAssistantContent(`${partial}\n\n[中断]`, options, reasoningContent)
+      } else if (options.restoreSnapshot) {
+        const insertAt = typeof options.insertAtIndex === 'number'
+          ? Math.min(Math.max(0, options.insertAtIndex), messages.value.length)
+          : messages.value.length
+        messages.value.splice(insertAt, 0, options.restoreSnapshot)
       } else if (options.swipes?.length) {
         const restored = options.swipes[options.swipes.length - 1]
         messages.value.push({
@@ -652,11 +670,15 @@ export const useChatStore = defineStore('chat', () => {
 
     if (options.swipes?.length) {
       const swipes = [...options.swipes]
-      if (!swipes.includes(content)) {
+      const existingIdx = swipes.indexOf(content)
+      if (existingIdx !== -1) {
+        message.swipes = swipes
+        message.swipe_id = existingIdx
+      } else {
         swipes.push(content)
+        message.swipes = swipes
+        message.swipe_id = swipes.length - 1
       }
-      message.swipes = swipes
-      message.swipe_id = swipes.length - 1
     } else {
       message.swipes = [content]
       message.swipe_id = 0
@@ -665,8 +687,17 @@ export const useChatStore = defineStore('chat', () => {
     if (reasoning) {
       message.reasoning = reasoning
     }
+    if (options.restoreSnapshot?.images?.length) {
+      message.images = [...options.restoreSnapshot.images]
+    }
+    if (options.restoreSnapshot?.serverData) {
+      message.serverData = { ...options.restoreSnapshot.serverData }
+    }
 
-    messages.value.push(message)
+    const insertAt = typeof options.insertAtIndex === 'number'
+      ? Math.min(Math.max(0, options.insertAtIndex), messages.value.length)
+      : messages.value.length
+    messages.value.splice(insertAt, 0, message)
   }
 
   function stopGeneration() {
@@ -675,6 +706,14 @@ export const useChatStore = defineStore('chat', () => {
 
   async function clearCurrentChat() {
     if (!character.value) return
+    generationRequestId += 1
+    replyDraftRequestId += 1
+    memoryRefreshController?.abort()
+    memoryRefreshController = null
+    streaming.value.controller?.abort()
+    streaming.value = { active: false, controller: null, partial: { content: '' } }
+    memoryUpdating.value = false
+    clearReplyDrafts()
     messages.value = []
     writeMemoryState('', 0)
     await persistSafe()
@@ -691,11 +730,18 @@ export const useChatStore = defineStore('chat', () => {
     if (!oldSwipes.includes(oldContent)) {
       oldSwipes.push(oldContent)
     }
+    const restoreSnapshot: ChatMessage = {
+      ...oldMsg,
+      swipes: [...oldSwipes],
+      swipe_id: typeof oldMsg.swipe_id === 'number' ? oldMsg.swipe_id : Math.max(0, oldSwipes.indexOf(oldContent)),
+    }
 
     messages.value.splice(idx, 1)
-    await persistSafe()
-
-    await runGeneration({ swipes: oldSwipes })
+    await runGeneration({
+      swipes: oldSwipes,
+      insertAtIndex: idx,
+      restoreSnapshot,
+    })
   }
 
   // 流式生成期间消息下标随时可能变化，按下标改写会写错消息，一律拦下
@@ -790,15 +836,15 @@ export const useChatStore = defineStore('chat', () => {
       swipes.push(message.content)
     }
 
-    const swipeId =
-      typeof message.swipe_id === 'number' && message.swipe_id >= 0
+    const rawSwipeId =
+      typeof message.swipe_id === 'number' && message.swipe_id >= 0 && message.swipe_id < swipes.length
         ? message.swipe_id
         : swipes.indexOf(message.content)
 
     return {
       ...message,
       swipes,
-      swipe_id: Math.max(0, swipeId),
+      swipe_id: Math.max(0, rawSwipeId),
     }
   }
 
@@ -828,6 +874,7 @@ export const useChatStore = defineStore('chat', () => {
     streaming,
     isStreaming,
     streamingContent,
+    streamingReasoning,
     loadChat,
     sendMessage,
     stopGeneration,

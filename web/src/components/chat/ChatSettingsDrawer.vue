@@ -247,7 +247,7 @@ function followDefaultTtsVoice() {
             :model-value="chat.selectedProfileId"
             @update:model-value="handleProfileSelect"
           >
-            <option v-for="profile in models.profiles" :key="profile.id" :value="profile.id">
+            <option v-for="profile in models.enabledProfiles" :key="profile.id" :value="profile.id">
               {{ profile.name }} · {{ profile.model }}
             </option>
           </AppSelect>

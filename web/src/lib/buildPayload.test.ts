@@ -32,4 +32,12 @@ describe('selectRecentMessages', () => {
 
     expect(selected).toEqual([{ role: 'assistant', content: 'newer' }])
   })
+
+  it('tags mid-chat system narration distinctly from player speech', () => {
+    const selected = selectRecentMessages([
+      { role: 'system', content: '午夜钟声响起。' },
+    ])
+
+    expect(selected).toEqual([{ role: 'user', content: '[系统旁白]\n午夜钟声响起。' }])
+  })
 })

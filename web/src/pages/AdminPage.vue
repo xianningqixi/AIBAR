@@ -170,38 +170,78 @@ async function makeInvite() {
   }
 }
 
+async function writeClipboardText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', 'true')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    const copied = document.execCommand('copy')
+    if (!copied) throw new Error('当前环境不支持自动复制，请手动选择复制')
+  } finally {
+    textarea.remove()
+  }
+}
+
 async function copyCode() {
   const context = captureAdminContext()
   if (!context) return
   if (!latestInvite.value?.code) return
-  await navigator.clipboard.writeText(latestInvite.value.code)
-  if (!isCurrentAdminContext(context)) return
-  ui.addToast('邀请码已复制', 'success')
+  try {
+    await writeClipboardText(latestInvite.value.code)
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast('邀请码已复制', 'success')
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`复制失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 async function review(id: string, action: 'approve' | 'reject') {
   const context = captureAdminContext()
   if (!context) return
-  await reviewRegistration(id, action)
-  if (!isCurrentAdminContext(context)) return
-  ui.addToast(action === 'approve' ? '账号已创建' : '申请已拒绝', 'success')
-  await loadAccounts()
+  try {
+    await reviewRegistration(id, action)
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(action === 'approve' ? '账号已创建' : '申请已拒绝', 'success')
+    await loadAccounts()
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`审核操作失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 async function changeInvite(invite: AdminInvite) {
   const context = captureAdminContext()
   if (!context) return
-  await toggleInvite(invite.id, !invite.enabled)
-  if (!isCurrentAdminContext(context)) return
-  await loadAccounts()
+  try {
+    await toggleInvite(invite.id, !invite.enabled)
+    if (!isCurrentAdminContext(context)) return
+    await loadAccounts()
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`更新邀请码状态失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 async function changeUser(handle: string, enabled: boolean) {
   const context = captureAdminContext()
   if (!context) return
-  await setUserEnabled(handle, enabled)
-  if (!isCurrentAdminContext(context)) return
-  await loadAccounts()
+  try {
+    await setUserEnabled(handle, enabled)
+    if (!isCurrentAdminContext(context)) return
+    await loadAccounts()
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`更新用户状态失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 async function makeCreditCodes() {
@@ -218,7 +258,7 @@ async function makeCreditCodes() {
     if (!isCurrentAdminContext(context)) return
     latestCreditCodes.value = result.cards
     creditForm.label = ''
-    await Promise.all([loadPoints(), billing.load(true)])
+    await Promise.allSettled([loadPoints(), billing.load(true)])
     if (!isCurrentAdminContext(context)) return
     ui.addToast(`已生成 ${result.cards.length} 张额度卡`, 'success')
   } catch (e: unknown) {
@@ -233,17 +273,27 @@ async function copyCreditCodes() {
   const context = captureAdminContext()
   if (!context) return
   if (!latestCreditCodes.value.length) return
-  await navigator.clipboard.writeText(latestCreditCodes.value.map(card => card.code).join('\n'))
-  if (!isCurrentAdminContext(context)) return
-  ui.addToast('额度卡兑换码已复制', 'success')
+  try {
+    await writeClipboardText(latestCreditCodes.value.map(card => card.code).join('\n'))
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast('额度卡兑换码已复制', 'success')
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`复制失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 async function changeCreditCode(card: CreditCodeRecord) {
   const context = captureAdminContext()
   if (!context) return
-  await toggleCreditCode(card.id, !card.enabled)
-  if (!isCurrentAdminContext(context)) return
-  await loadPoints()
+  try {
+    await toggleCreditCode(card.id, !card.enabled)
+    if (!isCurrentAdminContext(context)) return
+    await loadPoints()
+  } catch (e: unknown) {
+    if (!isCurrentAdminContext(context)) return
+    ui.addToast(`更新额度卡状态失败：${getApiErrorMessage(e)}`, 'error')
+  }
 }
 
 watch(

@@ -9,6 +9,25 @@ export interface SessionUser {
   created: number
 }
 
+export interface BootstrapPayload {
+  token: string
+  registrationEnabled: boolean
+  user: SessionUser | null
+}
+
+export async function bootstrapSession(): Promise<BootstrapPayload | null> {
+  const response = await fetch('/api/aibar/public/bootstrap', { credentials: 'same-origin' })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Bootstrap failed (${response.status})`)
+  const data = await response.json() as Partial<BootstrapPayload>
+  if (typeof data?.token !== 'string' || !data.token) return null
+  return {
+    token: data.token,
+    registrationEnabled: data.registrationEnabled === true,
+    user: data.user && typeof data.user.handle === 'string' ? data.user : null,
+  }
+}
+
 export function getAuthOptions(): Promise<{ registrationEnabled: boolean }> {
   return apiGet('/api/aibar/public/config')
 }

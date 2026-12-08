@@ -17,6 +17,7 @@ import {
   saveWorldInfo,
 } from '@/api/worldInfo'
 import { getApiErrorMessage } from '@/api/client'
+import { clearWorldInfoCache } from '@/lib/worldInfoMatch'
 import WorldInfoEditor from '@/components/world/WorldInfoEditor.vue'
 import { useWorldInfoStore } from '@/stores/worldInfo'
 
@@ -122,6 +123,7 @@ async function saveCurrentWorld(payload?: WorldInfoFile) {
   }
   try {
     await saveWorldInfo(selectedWorld.value, data)
+    clearWorldInfoCache()
     ui.addToast('世界书已保存', 'success')
     await loadWorlds()
   } catch (e: unknown) {
@@ -139,6 +141,7 @@ async function deleteWorld() {
   deleteDialogOpen.value = false
   try {
     await deleteWorldInfo(selectedWorld.value)
+    clearWorldInfoCache()
     ui.addToast('世界书已删除', 'success')
     selectedWorld.value = ''
     worldFile.value = null
@@ -158,6 +161,7 @@ async function importWorldClick() {
     if (!file) return
     try {
       const result = await importWorldInfo(file)
+      clearWorldInfoCache()
       ui.addToast(`已导入世界书：${result.name}`, 'success')
       await loadWorlds()
       await selectWorld(result.name)
@@ -178,6 +182,7 @@ async function createWorld() {
       entries: {},
     }
     await saveWorldInfo(trimmed, data)
+    clearWorldInfoCache()
     ui.addToast('世界书已创建', 'success')
     selectedWorld.value = trimmed
     worldFile.value = data
@@ -218,6 +223,7 @@ async function writeSampleWorld() {
   }
   try {
     await saveWorldInfo(name, data)
+    clearWorldInfoCache()
     ui.addToast('已写入示例世界书', 'success')
     await loadWorlds()
     await selectWorld(name)

@@ -22,13 +22,20 @@ export function getCharacterBrowseSummary(c: Character): string {
  * 卡片用 512px 封面；聊天栏的小头像继续使用轻量缩略图。
  * 不直接加载原始 PNG，避免下载内嵌的完整卡体和前端脚本。
  */
-export function characterCover(avatar: string | undefined, size: 'cover' | 'avatar' = 'cover'): string {
+export function characterCover(
+  avatar: string | undefined,
+  size: 'cover' | 'avatar' = 'cover',
+  version?: string | number,
+): string {
   if (!avatar || avatar === 'none') return ''
-  return `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}${size === 'cover' ? '&size=cover' : ''}`
+  const vParam = version !== undefined && version !== '' ? `&v=${encodeURIComponent(String(version).slice(0, 24))}` : ''
+  return `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}${size === 'cover' ? '&size=cover' : ''}${vParam}`
 }
 
-/** 故事卡封面：优先自定义封面图，退回关联角色的头像缩略图 */
+/** 故事卡封面：优先受信任的自定义封面图，退回关联角色的头像缩略图 */
 export function storyThumbnail(story: StoryCard, character?: Character): string {
-  if (story.coverImage) return story.coverImage
-  return characterCover(character?.avatar)
+  if (story.coverImage && (story.coverImage.startsWith('data:image/') || (story.coverImage.startsWith('/') && !story.coverImage.startsWith('//')))) {
+    return story.coverImage
+  }
+  return characterCover(character?.avatar, 'cover', character?.content_hash || character?.date_added)
 }

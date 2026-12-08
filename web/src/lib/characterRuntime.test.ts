@@ -83,4 +83,21 @@ describe('analyzeCharacterRuntime', () => {
       'mvu',
     ]))
   })
+
+  it('classifies inline and remote scripts inside first_mes at the proper risk tier', () => {
+    const inlineCard = analyzeCharacterRuntime(character({
+      name: '内联脚本卡',
+      first_mes: '<img src=x onerror="alert(1)">',
+    }))
+    expect(inlineCard.runtime).toBe('st-compat')
+    expect(inlineCard.risk).toBe('local-scripts')
+
+    const remoteCard = analyzeCharacterRuntime(character({
+      name: '远程脚本卡',
+      first_mes: '<script src="https://cdn.example.com/app.js"></script>',
+    }))
+    expect(remoteCard.runtime).toBe('st-compat')
+    expect(remoteCard.usesRemoteCode).toBe(true)
+    expect(remoteCard.risk).toBe('remote-code')
+  })
 })

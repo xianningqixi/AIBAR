@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { ApiError, apiPost, bootCsrf, resetCsrfToken } from '@/api/client'
+import { ApiError, apiPost, bootCsrf, resetCsrfToken, setCsrfToken } from '@/api/client'
 import {
+  bootstrapSession,
   getCurrentUser,
   getAuthOptions,
   loginUser,
@@ -9,7 +10,6 @@ import {
   type SessionUser,
 } from '@/api/auth'
 import { invalidateSettingsCache } from '@/api/settings'
-import { clearStoredTelegramBotAdminToken } from '@/lib/accountStorage'
 import { useUiStore } from '@/stores/ui'
 
 export const useSessionStore = defineStore('session', () => {
@@ -36,8 +36,7 @@ export const useSessionStore = defineStore('session', () => {
     return epoch === sessionEpoch.value
   }
 
-  function clearAuthenticatedState(previousHandle: string) {
-    if (previousHandle) clearStoredTelegramBotAdminToken(previousHandle)
+  function clearAuthenticatedState(_previousHandle?: string) {
     user.value = null
     invalidateSettingsCache()
     resetCsrfToken()
@@ -75,6 +74,18 @@ export const useSessionStore = defineStore('session', () => {
   async function boot() {
     const epoch = beginSessionOperation()
     try {
+      const fastBoot = await bootstrapSession().catch(() => null)
+      if (!isCurrentSession(epoch)) return
+      if (fastBoot) {
+        setCsrfToken(fastBoot.token)
+        csrfToken.value = fastBoot.token
+        registrationEnabled.value = fastBoot.registrationEnabled
+        user.value = fastBoot.user
+        online.value = true
+        booted.value = true
+        if (user.value) startPing()
+        return
+      }
       const token = await bootCsrf()
       if (!isCurrentSession(epoch)) return
       csrfToken.value = token
@@ -107,6 +118,17 @@ export const useSessionStore = defineStore('session', () => {
     await loginUser(handle, password)
     if (!isCurrentSession(epoch)) return
     clearAuthenticatedState(previousHandle)
+    const fastBoot = await bootstrapSession().catch(() => null)
+    if (!isCurrentSession(epoch)) return
+    if (fastBoot && fastBoot.user) {
+      setCsrfToken(fastBoot.token)
+      csrfToken.value = fastBoot.token
+      registrationEnabled.value = fastBoot.registrationEnabled
+      user.value = fastBoot.user
+      online.value = true
+      startPing()
+      return
+    }
     const token = await bootCsrf()
     if (!isCurrentSession(epoch)) return
     csrfToken.value = token

@@ -10,6 +10,7 @@ const props = defineProps<{
   messages: ChatMessage[]
   loading?: boolean
   streaming?: string
+  streamingReasoning?: string
   isStreaming?: boolean
   characterAvatar?: string
   characterName?: string
@@ -21,7 +22,12 @@ const props = defineProps<{
 const { render } = useMarkdown()
 
 const throttledStreaming = computed(() => props.streaming || '')
+const throttledReasoning = computed(() => props.streamingReasoning || '')
 const streamingHtml = computed(() => (throttledStreaming.value ? render(throttledStreaming.value) : ''))
+const liveThinkingOpen = ref(true)
+watch(() => props.isStreaming, (val) => {
+  if (val) liveThinkingOpen.value = true
+})
 
 // 稳定 key：按时间戳+角色，同值冲突时按出现序号消歧。
 // 用下标做 key 会让删除/重新生成后所有后续气泡重渲染整段 markdown。
@@ -86,8 +92,8 @@ watch(
   },
 )
 
-// 流式增量:只有用户本就在底部时才跟随,避免打断向上翻阅
-watch(throttledStreaming, async () => {
+// 流式增量（含思考阶段）:只有用户本就在底部时才跟随,避免打断向上翻阅
+watch([throttledStreaming, throttledReasoning], async () => {
   if (!atBottom.value) return
   await nextTick()
   scrollToBottom()
@@ -195,13 +201,34 @@ onMounted(() => nextTick(() => scrollToBottom()))
             <div
               class="relative min-w-0 max-w-[min(88%,44rem)] rounded-2xl rounded-bl-md border border-brand-500/30 bg-surface-elevated/90 px-4 py-3 text-[15px] leading-7 text-ink-primary shadow-sm backdrop-blur-sm"
             >
-              <div class="hidden" />
+              <div v-if="throttledReasoning" class="mb-2">
+                <button
+                  type="button"
+                  class="flex items-center gap-1.5 text-[11px] font-medium text-brand-300 transition-colors hover:text-brand-200"
+                  aria-label="展开/收起实时思考过程"
+                  @click="liveThinkingOpen = !liveThinkingOpen"
+                >
+                  <svg
+                    class="h-3.5 w-3.5 transition-transform"
+                    :class="liveThinkingOpen ? 'rotate-90' : ''"
+                    fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                  >
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                  </svg>
+                  <span>{{ throttledStreaming ? (liveThinkingOpen ? '收起思考' : '思考过程') : '正在深入思考…' }}</span>
+                  <span v-if="!throttledStreaming" class="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-400" />
+                </button>
+                <div
+                  v-if="liveThinkingOpen"
+                  class="mt-1.5 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border-subtle bg-ink-primary/[0.05] p-2.5 text-xs leading-relaxed text-ink-secondary"
+                >{{ throttledReasoning }}</div>
+              </div>
               <div
                 v-if="streamingHtml"
                 class="prose max-w-none break-words"
                 v-html="streamingHtml"
               />
-              <span v-else class="inline-flex items-center gap-1.5 py-1">
+              <span v-else-if="!throttledReasoning" class="inline-flex items-center gap-1.5 py-1">
                 <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-400" />
                 <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-400" style="animation-delay: 0.2s" />
                 <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-400" style="animation-delay: 0.4s" />

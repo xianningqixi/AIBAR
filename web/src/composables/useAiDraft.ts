@@ -47,14 +47,15 @@ export function useAiDraft<TDraft>(config: AiDraftConfig<TDraft>) {
   }
 
   function defaultDraftProfileId(): string {
-    const active = models.getProfile(models.activeProfileId)
+    const candidateActive = models.getProfile(models.activeProfileId)
+    const active = candidateActive && candidateActive.enabled !== false ? candidateActive : undefined
     if (active && !isLocalPlaceholderProfile(active)) return active.id
-    const remote = models.profiles.find((profile) => (
+    const remote = models.enabledProfiles.find((profile) => (
       profile.id !== active?.id
       && !isLocalPlaceholderProfile(profile)
       && (profile.apiKeySaved || profile.secretId)
     ))
-    return remote?.id || active?.id || models.profiles[0]?.id || ''
+    return remote?.id || active?.id || models.enabledProfiles[0]?.id || ''
   }
 
   function draftAnswersText(): string {

@@ -8,7 +8,6 @@ This repo is two coupled parts plus local/optional companions:
 
 - `web/` — **AIBAR**, a standalone Vue 3 + TypeScript SPA. This is the app you'll almost always be editing. It is a character.ai / aifuck.cc-style "browse cards → enter chat" frontend.
 - `SillyTavern/` — a git submodule (fork `xianningqixi/SillyTavern`, branch `main`) that provides the **backend HTTP API**. AIBAR has no backend of its own; it reuses SillyTavern's routes plus custom `/api/aibar` endpoints added in the fork.
-- `telegram-bot/` — optional Telegram companion using a dedicated AIBAR account.
 - `discord-import-service/` — local-only Node 20 manual-run orchestrator for Discord discovery coverage and manifest generation. It runs on the administrator's computer, never on the deployed AIBAR server, and never owns Discord credentials.
 
 `docs/PLAN.md` (Chinese) is the original implementation/parity plan and is the best source for *why* things are built the way they are. The app UI, code comments, and LLM prompts are in Chinese.

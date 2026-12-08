@@ -103,6 +103,7 @@ export const useTtsStore = defineStore('tts', () => {
   const isPlaying = ref(false)
   const isLoadingAudio = ref(false)
   let currentAudio: HTMLAudioElement | null = null
+  let currentAudioUrl = ''
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let storeVersion = 0
   let playbackVersion = 0
@@ -227,6 +228,13 @@ export const useTtsStore = defineStore('tts', () => {
     return { provider: p, model: cfg.model, voice: cfg.voice, endpoint: cfg.endpoint }
   }
 
+  function revokeCurrentAudioUrl() {
+    if (currentAudioUrl) {
+      URL.revokeObjectURL(currentAudioUrl)
+      currentAudioUrl = ''
+    }
+  }
+
   function stopPlayback() {
     playbackVersion += 1
     if (currentAudio) {
@@ -234,6 +242,7 @@ export const useTtsStore = defineStore('tts', () => {
       currentAudio.src = ''
       currentAudio = null
     }
+    revokeCurrentAudioUrl()
     isPlaying.value = false
     isLoadingAudio.value = false
     currentMessageKey.value = ''
@@ -265,29 +274,35 @@ export const useTtsStore = defineStore('tts', () => {
       })
       if (version !== storeVersion || requestId !== playbackVersion) return
       const url = URL.createObjectURL(blob)
+      currentAudioUrl = url
       const audio = new Audio(url)
       currentAudio = audio
       isLoadingAudio.value = false
       isPlaying.value = true
-      audio.addEventListener('ended', () => {
-        URL.revokeObjectURL(url)
+      const cleanup = () => {
+        if (currentAudioUrl === url) {
+          URL.revokeObjectURL(url)
+          currentAudioUrl = ''
+        } else {
+          URL.revokeObjectURL(url)
+        }
         if (currentAudio === audio) {
           currentAudio = null
           isPlaying.value = false
           currentMessageKey.value = ''
         }
-      })
-      audio.addEventListener('error', () => {
-        URL.revokeObjectURL(url)
-        if (currentAudio === audio) {
-          currentAudio = null
-          isPlaying.value = false
-          currentMessageKey.value = ''
-        }
-      })
+      }
+      audio.addEventListener('ended', cleanup)
+      audio.addEventListener('error', cleanup)
       await audio.play()
     } catch (e) {
       if (version !== storeVersion || requestId !== playbackVersion) return
+      if (currentAudio) {
+        currentAudio.pause()
+        currentAudio.src = ''
+        currentAudio = null
+      }
+      revokeCurrentAudioUrl()
       isLoadingAudio.value = false
       isPlaying.value = false
       currentMessageKey.value = ''

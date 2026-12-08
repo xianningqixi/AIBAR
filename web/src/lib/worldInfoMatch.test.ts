@@ -61,4 +61,13 @@ describe('renderMatchedWorldInfo', () => {
 
     expect(result).toBe('The harbor closes at midnight.')
   })
+
+  it('skips unsafe nested-quantifier custom regex keys instead of hanging the main thread', () => {
+    const entries = [
+      entry({ key: ['/(a+)+$/'], content: 'unsafe-redos' }),
+      entry({ key: ['/harbor\\s+gate/i'], content: 'safe-regex' }),
+    ]
+    const result = renderMatchedWorldInfo(entries, `${'a'.repeat(40)}! harbor gate`)
+    expect(result).toBe('safe-regex')
+  })
 })

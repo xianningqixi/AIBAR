@@ -50,9 +50,13 @@ export const useModelProfilesStore = defineStore('modelProfiles', () => {
   }
   const saveRuns = new Map<string, ProfileSaveRun>()
 
+  const enabledProfiles = computed<ModelProfile[]>(() => (
+    profiles.value.filter((profile) => profile.enabled !== false)
+  ))
+
   const activeProfile = computed<ModelProfile>(() => (
-    profiles.value.find((profile) => profile.id === activeProfileId.value && profile.enabled !== false)
-    || profiles.value.find((profile) => profile.enabled !== false)
+    enabledProfiles.value.find((profile) => profile.id === activeProfileId.value)
+    || enabledProfiles.value[0]
     || UNAVAILABLE_PROFILE
   ))
 
@@ -377,6 +381,7 @@ export const useModelProfilesStore = defineStore('modelProfiles', () => {
 
   return {
     profiles,
+    enabledProfiles,
     activeProfileId,
     activeProfile,
     secretState,

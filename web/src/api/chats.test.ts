@@ -75,4 +75,37 @@ describe('ST chat round-trip', () => {
       serverData: expect.objectContaining({ variables: { ready: true } }),
     }))
   })
+
+  it('persists and restores assistant reasoning across chat saves', async () => {
+    vi.mocked(apiPost)
+      .mockResolvedValueOnce([
+        { chat_metadata: {} },
+        {
+          name: 'Card',
+          is_user: false,
+          is_system: false,
+          mes: '最终回答',
+          extra: { aibar: { keep: true, reasoning: '先分析线索再回答' } },
+        },
+      ])
+      .mockResolvedValueOnce({})
+
+    const loaded = await fetchChat('Card', 'chat', 'card.png')
+    expect(loaded.messages[0]?.reasoning).toBe('先分析线索再回答')
+
+    loaded.messages[0]!.reasoning = '更新后的思考过程'
+    await saveChat('Card', 'chat', 'card.png', loaded.messages, loaded.metadata, loaded.serverHeader)
+
+    const saveBody = vi.mocked(apiPost).mock.calls[1]?.[1] as {
+      chat: Array<Record<string, unknown>>
+    }
+    expect(saveBody.chat[1]).toEqual(expect.objectContaining({
+      extra: expect.objectContaining({
+        aibar: expect.objectContaining({
+          keep: true,
+          reasoning: '更新后的思考过程',
+        }),
+      }),
+    }))
+  })
 })

@@ -36,8 +36,12 @@ type HubSource = 'community' | 'discord'
 const source = ref<HubSource>(route.query.source === 'discord' ? 'discord' : 'community')
 const catalog = useCommunityCatalogStore()
 const cardUpload = useDiscordCardUploadStore()
-const { works, loading, loadingMore, search, type, ranking, noImage, favoritesOnly, mineOnly, hasMore, activeTag, availableTags, error: catalogError } = storeToRefs(catalog)
+const { works, previousWorks, loading, loadingMore, search, type, ranking, noImage, favoritesOnly, mineOnly, hasMore, activeTag, availableTags, stale, error: catalogError } = storeToRefs(catalog)
 const { loadWorks, loadTags } = catalog
+const displayedWorks = computed(() => (works.value.length ? works.value : loading.value ? previousWorks.value : []))
+const isRefreshingOverlay = computed(() => loading.value && previousWorks.value.length > 0)
+const loadMoreSentinel = ref<HTMLElement | null>(null)
+let sentinelObserver: IntersectionObserver | null = null
 const moreFiltersOpen = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 const hasFilters = computed(() => Boolean(search.value.trim() || type.value || activeTag.value || favoritesOnly.value || mineOnly.value))
@@ -146,8 +150,16 @@ function cardExtensionOf(pathname: string): string {
 function normalizeDiscordUrl(value: string): string {
   const parsed = new URL(value)
   const validHost = parsed.hostname === 'cdn.discordapp.com' || parsed.hostname === 'media.discordapp.net'
-  if (!validHost || !parsed.pathname.includes('/attachments/') || !cardExtensionOf(parsed.pathname)) {
-    throw new Error('请使用 Discord 附件中的角色卡文件链接（支持 PNG / JSON / CHARX / BYAF / YAML）')
+  if (
+    parsed.protocol !== 'https:'
+    || parsed.username
+    || parsed.password
+    || parsed.port
+    || !validHost
+    || !parsed.pathname.includes('/attachments/')
+    || !cardExtensionOf(parsed.pathname)
+  ) {
+    throw new Error('请使用 HTTPS 的 Discord 附件角色卡文件链接（支持 PNG / JSON / CHARX / BYAF / YAML）')
   }
   parsed.hostname = 'cdn.discordapp.com'
   for (const key of ['format', 'quality', 'width', 'height']) parsed.searchParams.delete(key)
@@ -310,15 +322,37 @@ async function runBatchPublish() {
   }
 }
 
+function setupSentinelObserver() {
+  if (typeof IntersectionObserver === 'undefined') return
+  sentinelObserver?.disconnect()
+  sentinelObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        loadMoreWorks()
+      }
+    },
+    { rootMargin: '320px 0px' },
+  )
+  if (loadMoreSentinel.value) sentinelObserver.observe(loadMoreSentinel.value)
+}
+
+watch(loadMoreSentinel, (el) => {
+  sentinelObserver?.disconnect()
+  if (el) setupSentinelObserver()
+})
+
 onMounted(() => {
   if (source.value === 'community') {
-    void loadWorks()
-    void loadTags()
+    if (!works.value.length || stale.value) void loadWorks()
+    if (!availableTags.value.length || stale.value) void loadTags()
   }
+  setupSentinelObserver()
 })
 
 onBeforeUnmount(() => {
-  catalog.cancel()
+  sentinelObserver?.disconnect()
+  sentinelObserver = null
+  if (loading.value || loadingMore.value) catalog.cancel()
   if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
@@ -382,24 +416,31 @@ onBeforeUnmount(() => {
             <span v-if="mineOnly" class="resource-tag">我的作品</span>
             <button class="ml-auto min-h-8 text-brand-300 hover:underline" @click="catalog.clearFilters">重置筛选</button>
           </div>
-          <div v-if="loading" class="resource-grid" role="status" aria-label="正在加载社区作品">
+          <div v-if="loading && !displayedWorks.length" class="resource-grid" role="status" aria-label="正在加载社区作品">
             <div v-for="n in 8" :key="n" class="overflow-hidden rounded-2xl bg-surface ring-1 ring-border-subtle">
               <div class="skeleton aspect-[4/5] w-full" />
               <div class="space-y-3 p-4"><div class="skeleton h-4 w-3/4" /><div class="skeleton h-3 w-1/2" /></div>
             </div>
           </div>
-          <AppEmpty v-else-if="catalogError && !works.length" icon="box" title="社区暂时无法加载" :description="catalogError">
+          <AppEmpty v-else-if="catalogError && !displayedWorks.length" icon="box" title="社区暂时无法加载" :description="catalogError">
             <template #actions><AppButton variant="secondary" @click="loadWorks()">重新加载</AppButton></template>
           </AppEmpty>
-          <AppEmpty v-else-if="!works.length" class="!py-8 md:!py-16" icon="search" :title="hasFilters ? '没有匹配的作品' : '社区里还没有作品'" :description="hasFilters ? '换个关键词，或清除筛选看看。' : '分享一个角色或故事，邀请大家一起体验。'">
+          <AppEmpty v-else-if="!displayedWorks.length" class="!py-8 md:!py-16" icon="search" :title="hasFilters ? '没有匹配的作品' : '社区里还没有作品'" :description="hasFilters ? '换个关键词，或清除筛选看看。' : '分享一个角色或故事，邀请大家一起体验。'">
             <template #actions>
               <AppButton v-if="hasFilters" variant="secondary" @click="catalog.clearFilters">清除筛选</AppButton>
               <AppButton v-else @click="router.push('/publish')">发布作品</AppButton>
             </template>
           </AppEmpty>
-          <section v-else :class="noImage ? 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3' : 'resource-grid'">
+          <section
+            v-else
+            :aria-busy="isRefreshingOverlay"
+            :class="[
+              noImage ? 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3' : 'resource-grid',
+              isRefreshingOverlay ? 'opacity-60 pointer-events-none transition-opacity duration-150' : 'transition-opacity duration-150',
+            ]"
+          >
             <WorkCard
-              v-for="(work, index) in works"
+              v-for="(work, index) in displayedWorks"
               :key="work.id"
               class="h-full min-w-0"
               :work="work"
@@ -408,8 +449,8 @@ onBeforeUnmount(() => {
               @click="router.push(`/work/${encodeURIComponent(work.id)}`)"
             />
           </section>
-          <p v-if="catalogError && works.length" class="text-center text-sm text-danger" role="alert">{{ catalogError }}，可重试加载更多。</p>
-          <div v-if="hasMore" class="flex justify-center">
+          <p v-if="catalogError && displayedWorks.length" class="text-center text-sm text-danger" role="alert">{{ catalogError }}，可重试加载更多。</p>
+          <div v-if="hasMore" ref="loadMoreSentinel" class="flex justify-center py-2">
             <AppButton variant="secondary" :loading="loadingMore" @click="loadMoreWorks">{{ loadingMore ? '加载中…' : '加载更多' }}</AppButton>
           </div>
         </div>

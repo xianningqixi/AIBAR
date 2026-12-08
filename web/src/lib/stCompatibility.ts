@@ -21,7 +21,16 @@ export async function fetchCharacterForRuntime(character: Character): Promise<Ch
 }
 
 function safeReturnPath(value: string): string {
-  return value.startsWith('/') && !value.startsWith('//') ? value : '/aibar/'
+  const trimmed = String(value || '').trim()
+  if (
+    !trimmed.startsWith('/')
+    || trimmed.startsWith('//')
+    || trimmed.includes('\\')
+    || Array.from(trimmed).some((ch) => ch.charCodeAt(0) <= 0x1f)
+  ) {
+    return '/aibar/'
+  }
+  return trimmed
 }
 
 export function createStCompatibilityApproval(
@@ -42,10 +51,38 @@ export function createStCompatibilityApproval(
 }
 
 function createNonce(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16)
+      crypto.getRandomValues(bytes)
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+    }
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  throw new Error('当前浏览器不支持安全随机数生成 (Web Crypto API)')
+}
+
+function purgeExpiredApprovals(now = Date.now()) {
+  try {
+    const staleKeys: string[] = []
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index)
+      if (!key || !key.startsWith(ST_COMPAT_APPROVAL_PREFIX)) continue
+      try {
+        const parsed = JSON.parse(sessionStorage.getItem(key) || '{}') as { expiresAt?: unknown }
+        if (typeof parsed.expiresAt !== 'number' || parsed.expiresAt <= now) {
+          staleKeys.push(key)
+        }
+      } catch {
+        staleKeys.push(key)
+      }
+    }
+    for (const key of staleKeys) sessionStorage.removeItem(key)
+  } catch {
+    // sessionStorage 受限场景静默忽略
+  }
 }
 
 export async function launchStCompatibility(
@@ -55,9 +92,11 @@ export async function launchStCompatibility(
   const chat = (options.chat || createCharacterChatName(character)).replace(/\.jsonl$/i, '')
   await setCharacterChat(character.avatar, chat)
 
+  const now = Date.now()
+  purgeExpiredApprovals(now)
   const returnTo = options.returnTo || `${window.location.pathname}${window.location.search}${window.location.hash}`
   const nonce = createNonce()
-  const approval = createStCompatibilityApproval(character, chat, returnTo, Date.now(), options.modelId)
+  const approval = createStCompatibilityApproval(character, chat, returnTo, now, options.modelId)
   sessionStorage.setItem(`${ST_COMPAT_APPROVAL_PREFIX}${nonce}`, JSON.stringify(approval))
 
   const target = new URL('/st-compat/', window.location.origin)

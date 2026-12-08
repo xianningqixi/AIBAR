@@ -71,17 +71,18 @@ const selectedModNames = computed(() =>
 async function loadData() {
   loading.value = true
   try {
-    await Promise.all([
+    const [loadedStory] = await Promise.all([
+      getStory(storyId.value),
       chars.characters.length ? Promise.resolve() : chars.load(),
       mods.load(),
       models.loadSecrets(),
+      worldInfoStore.load().catch(() => undefined),
     ])
-    story.value = await getStory(storyId.value)
-    character.value = await chars.ensureFullCharacter(story.value.characterAvatar)
-    startModIds.value = [...(story.value.modIds || [])]
-    await worldInfoStore.load().catch(() => undefined)
-    testModel.profileId = story.value.modelProfileId || models.activeProfileId
-    testModel.world = story.value.world || ''
+    story.value = loadedStory
+    character.value = await chars.ensureFullCharacter(loadedStory.characterAvatar)
+    startModIds.value = [...(loadedStory.modIds || [])]
+    testModel.profileId = loadedStory.modelProfileId || models.activeProfileId
+    testModel.world = loadedStory.world || ''
   } catch (e: unknown) {
     ui.addToast(`加载失败：${getApiErrorMessage(e)}`, 'error')
     router.push({ path: '/browse', query: { tab: 'stories' } })
@@ -443,7 +444,7 @@ onMounted(loadData)
         <div class="grid md:grid-cols-2 gap-4">
           <AppFormField label="使用 Profile">
             <AppSelect v-model="testModel.profileId">
-              <option v-for="p in models.profiles" :key="p.id" :value="p.id">
+              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
                 {{ p.name }} · {{ p.model }}
               </option>
             </AppSelect>
