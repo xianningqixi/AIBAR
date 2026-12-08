@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCharactersStore } from '@/stores/characters'
+import { useRecentChatsStore } from '@/stores/recentChats'
+import { useChatFilesStore } from '@/stores/chatFiles'
+import { useStoriesStore } from '@/stores/stories'
 import { useUiStore } from '@/stores/ui'
 import {
   createCharacter,
   deleteCharacter,
+  editCharacterAvatar,
   exportCharacter,
   importCharacter,
   mergeAttributes,
@@ -16,6 +20,9 @@ import { parseTags } from '@/lib/format'
 import { CARD_FILE_ACCEPT, isCardFile } from '@/lib/cardFiles'
 import { mapLimit } from '@/lib/mapLimit'
 import { confirmDialog, promptDialog } from '@/composables/useDialog'
+import { useStCompatibilityGate } from '@/composables/useStCompatibilityGate'
+import LibrarySubNav from '@/components/layout/LibrarySubNav.vue'
+import StCompatibilityDialog from '@/components/chat/StCompatibilityDialog.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
@@ -29,6 +36,28 @@ const chars = useCharactersStore()
 const ui = useUiStore()
 
 const filter = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const PAGE_BATCH = 60
+const visibleLimit = ref(PAGE_BATCH)
+const brokenAvatars = ref<Record<string, boolean>>({})
+const compatGate = useStCompatibilityGate()
+
+watch(filter, () => {
+  visibleLimit.value = PAGE_BATCH
+})
+
+function formatChatFootprint(bytes?: number): string {
+  const n = Number(bytes || 0)
+  if (n <= 0) return '尚无对话'
+  if (n < 1024) return `已对话 · ${n} B`
+  if (n < 1024 * 1024) return `已对话 · ${(n / 1024).toFixed(1)} KB`
+  return `已对话 · ${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function cleanCardPreview(c: Character): string {
+  const raw = c.browse_summary || c.creator_notes || c.scenario || c.description || c.data?.description || ''
+  const stripped = String(raw).replace(/<START>[\s\S]*$/i, '').replace(/\s+/g, ' ').trim()
+  return stripped || '暂无角色简介'
+}
 
 // 行内溢出菜单：一次只展开一行，按 avatar 记录
 const openMenu = ref('')
@@ -61,10 +90,15 @@ const filtered = computed(() => {
   })
 })
 
+const visibleCharacters = computed(() => filtered.value.slice(0, visibleLimit.value))
+
 async function removeCharacter(avatar: string, name: string) {
   if (!await confirmDialog({ title: '删除角色', message: `删除角色「${name}」及其聊天记录？`, danger: true, confirmText: '删除' })) return
   try {
     await deleteCharacter(avatar)
+    useRecentChatsStore().reset()
+    useChatFilesStore().reset()
+    useStoriesStore().invalidate()
     ui.addToast('角色已删除', 'success')
     await chars.load(true)
   } catch (e: unknown) {
@@ -195,11 +229,21 @@ async function duplicate(character: Character) {
       character_version: character.data?.character_version || '',
       system_prompt: character.data?.system_prompt || '',
       post_history_instructions: character.data?.post_history_instructions || '',
-      alternate_greetings: (character.data?.alternate_greetings || []).join('\n'),
-      world: character.data?.world || '',
+      alternate_greetings: (character.data?.alternate_greetings || []),
+      world: character.data?.world || character.data?.extensions?.world || '',
+      json_data: character.json_data,
     }
-    await createCharacter(next)
-    ui.addToast('已创建副本', 'success')
+    const createdAvatar = await createCharacter(next)
+    if (typeof createdAvatar === 'string' && createdAvatar && character.avatar) {
+      try {
+        const pngBlob = await exportCharacter(character.avatar, 'png')
+        const avatarFile = new File([pngBlob], character.avatar, { type: 'image/png' })
+        await editCharacterAvatar(createdAvatar, avatarFile)
+      } catch {
+        // Best-effort avatar copy
+      }
+    }
+    ui.addToast('已创建完整角色副本', 'success')
     await chars.load(true)
   } catch (e: unknown) {
     ui.addToast(`复制失败：${getApiErrorMessage(e)}`, 'error')
@@ -229,11 +273,14 @@ async function toggleFav(character: Character) {
 
 async function setAsCurrent(character: Character) {
   try {
+    const full = await chars.ensureFullCharacter(character.avatar)
+    if (compatGate.gate(full, full.chat || '')) {
+      return
+    }
     await mergeAttributes(character.avatar, {})
-    ui.addToast(`已切到「${character.name}」`, 'success')
     router.push(`/chat/${encodeURIComponent(character.avatar)}`)
   } catch (e: unknown) {
-    ui.addToast(`失败：${getApiErrorMessage(e)}`, 'error')
+    ui.addToast(`打开聊天失败：${getApiErrorMessage(e)}`, 'error')
   }
 }
 
@@ -269,22 +316,23 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <AppPageHeader title="角色管理" :subtitle="`${chars.characters.length} 个角色`" back-to="/browse" mobile-only-back mobile-actions-below>
+    <AppPageHeader title="角色库" :subtitle="`${chars.characters.length} 个私人角色`" back-to="/browse" mobile-only-back mobile-actions-below>
       <template #actions>
         <AppButton variant="secondary" size="sm" :disabled="importing" @click="importCards">
-          {{ importing ? `导入 ${importProgress.done}/${importProgress.total}` : '导入' }}
+          {{ importing ? `导入 ${importProgress.done}/${importProgress.total}` : '本地导入' }}
         </AppButton>
-        <AppButton variant="secondary" size="sm" @click="router.push('/hub')">社区导入</AppButton>
+        <AppButton variant="secondary" size="sm" @click="router.push('/hub')">去社区找卡</AppButton>
         <AppButton variant="gradient" size="sm" @click="router.push('/character/new')">+ 新建</AppButton>
       </template>
     </AppPageHeader>
 
+    <LibrarySubNav />
+
     <main class="mx-auto max-w-6xl space-y-6 px-5 py-6 animate-fade-in-up md:px-8 lg:px-10">
-      <!-- 不再重复一个大 hero：标题交给 AppPageHeader，这里只留一条紧凑统计 -->
       <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
         <span class="text-sm text-ink-secondary">总数 <span class="ml-1 font-semibold tabular-nums text-ink-primary">{{ chars.characters.length }}</span></span>
         <span class="text-sm text-ink-secondary">收藏 <span class="ml-1 font-semibold tabular-nums text-accent-300">{{ favoriteCount }}</span></span>
-        <p class="text-xs text-ink-muted">点击导入或把卡体文件拖进本页；数据写入 ST 原生角色目录。</p>
+        <p class="hidden text-xs text-ink-muted md:block">支持点击“本地导入”或把 PNG / JSON / CHARX 卡体文件直接拖进页面。</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-3">
@@ -318,8 +366,9 @@ onBeforeUnmount(() => {
       />
       <AppCard v-else padding="none">
         <div
-          v-for="(character, idx) in filtered"
+          v-for="(character, idx) in visibleCharacters"
           :key="character.avatar"
+          style="content-visibility: auto; contain-intrinsic-size: 88px;"
           :class="[
             'group grid md:grid-cols-[1fr_auto] gap-3 px-4 py-3.5 items-center transition-colors hover:bg-ink-primary/[0.03]',
             idx !== 0 ? 'border-t border-border-subtle' : '',
@@ -327,21 +376,26 @@ onBeforeUnmount(() => {
         >
           <div class="flex items-center gap-3 min-w-0">
             <img
-              v-if="character.avatar && character.avatar !== 'none'"
-              :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}`"
+              v-if="character.avatar && character.avatar !== 'none' && !brokenAvatars[character.avatar]"
+              :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}${character.content_hash ? `&v=${encodeURIComponent(character.content_hash.slice(0, 16))}` : ''}`"
+              :alt="character.name"
               class="w-12 h-12 rounded-lg object-cover shrink-0 ring-1 ring-border-subtle group-hover:ring-brand-500/40 transition-all cursor-pointer"
               loading="lazy"
+              @error="brokenAvatars[character.avatar] = true"
               @click="router.push(`/character/${encodeURIComponent(character.avatar)}`)"
             />
-            <div v-else class="w-12 h-12 rounded-lg bg-brand-soft ring-1 ring-border-subtle shrink-0 flex items-center justify-center text-brand-300">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
+            <div
+              v-else
+              class="w-12 h-12 rounded-lg bg-brand-soft ring-1 ring-border-subtle shrink-0 flex items-center justify-center text-sm font-semibold text-brand-300 cursor-pointer"
+              @click="router.push(`/character/${encodeURIComponent(character.avatar)}`)"
+            >
+              {{ (character.name || '角').slice(0, 1) }}
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-sm font-semibold text-ink-primary truncate">{{ character.name }}</h2>
                 <button
+                  type="button"
                   class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors"
                   :class="character.fav === 'true' ? 'text-accent-400 hover:text-accent-300' : 'text-ink-muted hover:text-ink-secondary hover:bg-ink-primary/5'"
                   :title="character.fav === 'true' ? '取消收藏' : '加入收藏'"
@@ -349,10 +403,10 @@ onBeforeUnmount(() => {
                 >
                   <span class="text-base">{{ character.fav === 'true' ? '★' : '☆' }}</span>
                 </button>
-                <span class="text-[11px] text-ink-muted shrink-0">{{ character.chat_size || 0 }} 条聊天</span>
+                <span class="text-[11px] text-ink-muted shrink-0">{{ formatChatFootprint(character.chat_size) }}</span>
               </div>
               <p class="mt-0.5 text-xs text-ink-muted line-clamp-2 leading-relaxed">
-                {{ character.description || character.data?.description || '无描述' }}
+                {{ cleanCardPreview(character) }}
               </p>
               <div v-if="(character.tags || character.data?.tags || []).length" class="mt-1.5 flex flex-wrap gap-1">
                 <span
@@ -361,19 +415,22 @@ onBeforeUnmount(() => {
                   class="text-[11px] px-1.5 py-0.5 rounded bg-brand-500/10 text-brand-300"
                 >{{ tag }}</span>
                 <button
+                  type="button"
                   class="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-border-subtle text-ink-muted hover:text-ink-secondary"
                   @click="quickTagEdit(character)"
-                >编辑</button>
+                >改标签</button>
               </div>
               <button
                 v-else
+                type="button"
                 class="mt-1.5 text-[11px] text-ink-muted hover:text-ink-secondary"
                 @click="quickTagEdit(character)"
               >+ 添加标签</button>
             </div>
           </div>
-          <!-- 常用两项常驻，其余收进溢出菜单，行高不再被按钮换行撑开 -->
+          <!-- 常用操作常驻，其余收进溢出菜单 -->
           <div class="relative flex shrink-0 items-center gap-1.5 text-xs">
+            <AppButton size="sm" variant="secondary" @click="setAsCurrent(character)">开聊</AppButton>
             <AppButton size="sm" variant="ghost" @click="router.push(`/character/${encodeURIComponent(character.avatar)}`)">详情</AppButton>
             <AppButton size="sm" variant="ghost" @click="router.push(`/character/${encodeURIComponent(character.avatar)}/edit`)">编辑</AppButton>
             <button
@@ -414,7 +471,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </AppCard>
+      <div v-if="filtered.length > visibleLimit" class="flex justify-center pt-2">
+        <AppButton variant="secondary" size="sm" @click="visibleLimit += PAGE_BATCH">
+          加载更多角色（已显示 {{ visibleCharacters.length }} / {{ filtered.length }}）
+        </AppButton>
+      </div>
     </main>
+
+    <StCompatibilityDialog
+      v-model="compatGate.dialogOpen.value"
+      :character="compatGate.character.value"
+      :analysis="compatGate.analysis.value"
+      :busy="compatGate.launching.value"
+      @confirm="compatGate.confirmLaunch()"
+    />
   </div>
 </template>
 

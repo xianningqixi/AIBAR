@@ -288,11 +288,37 @@ function handleSend(text: string) {
     if (!accepted && !inputDraft.value) inputDraft.value = text
   })
 }
+function handleBack() {
+  const back = typeof window !== 'undefined' ? window.history.state?.back : null
+  if (typeof back === 'string' && back && !/^\/(?:login|register)(?:[/?#]|$)/i.test(back)) {
+    router.back()
+  } else {
+    router.push('/browse')
+  }
+}
+
+const activeAttachmentCount = computed(() => (
+  (chat.selectedWorld ? 1 : 0)
+  + chat.selectedModIds.length
+  + (chat.chatPersona ? 1 : 0)
+))
+
 function handleStop() { chat.stopGeneration() }
 function handleRegenerate() { chat.regenerateLast() }
 function handleContinue() { chat.continueLastReply() }
 function handleEdit(index: number, content: string) { chat.editMessage(index, content) }
-function handleDelete(index: number) { chat.deleteMessage(index) }
+async function handleDelete(index: number) {
+  const target = chat.messages[index]
+  if (!target) return
+  const ok = await confirmDialog({
+    title: '删除消息',
+    message: '确定永久删除这条消息吗？此操作无法撤销。',
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  await chat.deleteMessage(index)
+}
 function handleSwipe(index: number, direction: -1 | 1) { chat.applySwipe(index, direction) }
 
 async function handleDraftReplies(hint: string) {
@@ -477,7 +503,8 @@ watch(() => route.fullPath, initChat)
       :character="chat.character"
       :profile="chat.selectedProfile"
       :model-open="modelPickerOpen"
-      @back="router.push('/browse')"
+      :active-attachment-count="activeAttachmentCount"
+      @back="handleBack"
       @toggle-sidebar="ui.toggleSidePanel()"
       @toggle-model-picker="modelPickerOpen = !modelPickerOpen"
       @open-settings="ui.toggleModelDrawer()"
@@ -586,6 +613,32 @@ watch(() => route.fullPath, initChat)
       >
         <span>{{ chat.error }}。为保护原聊天，本页已禁止保存和生成。</span>
         <AppButton size="sm" variant="secondary" @click="initChat">重新加载</AppButton>
+      </div>
+    </div>
+
+    <!-- 402 积分不足快捷充值横幅 -->
+    <div
+      v-if="chat.insufficientPointsAlert"
+      class="mx-auto w-full max-w-4xl px-4"
+    >
+      <div
+        class="mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning-soft px-4 py-2.5 text-sm text-warning-strong"
+        role="alert"
+      >
+        <div class="min-w-0">
+          <span class="font-medium">{{ chat.insufficientPointsAlert.message }}</span>
+          <span
+            v-if="typeof chat.insufficientPointsAlert.available === 'number' && typeof chat.insufficientPointsAlert.required === 'number'"
+            class="ml-1.5 text-xs opacity-90"
+          >
+            （当前可用 {{ chat.insufficientPointsAlert.available }}，预估需要 {{ chat.insufficientPointsAlert.required }}）
+          </span>
+        </div>
+        <div class="flex shrink-0 items-center gap-2">
+          <AppButton size="sm" variant="gradient" @click="router.push('/account')">前往兑换额度卡</AppButton>
+          <AppButton size="sm" variant="secondary" :disabled="chat.isStreaming" @click="chat.regenerateLast()">重试生成</AppButton>
+          <button type="button" class="px-1 text-xs opacity-70 hover:opacity-100" aria-label="关闭提醒" @click="chat.dismissInsufficientPointsAlert()">✕</button>
+        </div>
       </div>
     </div>
 

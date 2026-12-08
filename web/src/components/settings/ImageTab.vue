@@ -22,6 +22,7 @@ const imageGen = useImageGenStore()
 const session = useSessionStore()
 const visibleProviders = computed(() => IMAGE_PROVIDERS.filter(provider => session.isAdmin || provider.id === 'shared'))
 const usesImageSize = computed(() => ['openai', 'shared'].includes(imageGen.settings.provider))
+const canGenerateImage = computed(() => session.isAdmin || Boolean(imageGen.sharedConfig?.enabled))
 
 const imageKeyDrafts = reactive<Record<string, string>>({})
 const savingImageKey = ref('')
@@ -349,6 +350,12 @@ onMounted(async () => {
           <h3 class="text-sm font-semibold text-ink-primary">测试生成</h3>
           <p class="mt-1 text-xs text-ink-muted">描述画面、优化提示词，然后生成图片。</p>
         </div>
+        <div
+          v-if="!canGenerateImage"
+          class="rounded-xl border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-xs leading-relaxed text-warning-strong"
+        >
+          当前管理员尚未开启共享图像生成功能。你仍可在创建角色或故事卡时直接上传本地图片作为头像与封面。
+        </div>
         <div class="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <div class="min-w-0 space-y-3">
             <AppFormField label="画面描述" for="image-test-prompt">
@@ -362,7 +369,7 @@ onMounted(async () => {
               <AppButton size="sm" variant="secondary" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="optimizeImageTestPrompt">
                 {{ imageOptimizing ? '优化中…' : '优化提示词' }}
               </AppButton>
-              <AppButton variant="gradient" size="sm" :disabled="imageOptimizing || imageTesting || imageGen.generating" @click="runImageTest">
+              <AppButton variant="gradient" size="sm" :disabled="!canGenerateImage || imageOptimizing || imageTesting || imageGen.generating" @click="runImageTest">
                 {{ imageTesting || imageGen.generating ? '生成中…' : '生成测试图' }}
               </AppButton>
             </div>

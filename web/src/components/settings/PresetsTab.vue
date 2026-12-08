@@ -62,7 +62,7 @@ onMounted(async () => {
             <span v-if="presets.activePresetId === p.id" class="text-[11px] text-success shrink-0">当前</span>
           </div>
           <div class="mt-1 text-[11px] text-ink-muted truncate">
-            {{ p.systemPrompt ? `${p.systemPrompt.length} 字提示词` : '未填写额外提示词' }}
+            温度 {{ Number(p.temperature ?? 0.7).toFixed(2).replace(/\.?0+$/, '') }} · {{ p.systemPrompt ? `${p.systemPrompt.length} 字提示词` : '未填写额外提示词' }}
           </div>
         </button>
         <AppEmpty v-if="!presets.presets.length" icon="book" title="暂无预设" description="点击上方新建，或创建后在这里选择。">
@@ -77,7 +77,7 @@ onMounted(async () => {
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-ink-primary">提示词预设详情</h2>
-          <p class="text-xs text-ink-muted mt-1">模型参数由管理员统一设置；这里保存追加到角色设定后的个人提示词。</p>
+          <p class="text-xs text-ink-muted mt-1">保存不同叙事风格的采样温度与追加在角色设定后的个人提示词。</p>
         </div>
         <div class="flex items-center gap-2">
           <label class="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer">
@@ -105,6 +105,37 @@ onMounted(async () => {
           @update:model-value="(v) => presets.updatePreset(selectedPreset!.id, { name: v as string })"
         />
       </AppFormField>
+
+      <div class="grid gap-4 sm:grid-cols-2">
+        <AppFormField
+          :label="`创造力温度 (Temperature · ${Number(selectedPreset.temperature ?? 0.7).toFixed(2)})`"
+          hint="越高越富有想象力与随机性（0.9+），越低越稳定克制（0.3）。"
+        >
+          <input
+            type="range"
+            min="0"
+            max="1.5"
+            step="0.05"
+            :value="selectedPreset.temperature ?? 0.7"
+            class="mt-1.5 w-full accent-brand-500"
+            @input="(e) => presets.updatePreset(selectedPreset!.id, { temperature: Number((e.target as HTMLInputElement).value) })"
+          />
+        </AppFormField>
+        <AppFormField
+          :label="`采样范围 (Top P · ${Number(selectedPreset.topP ?? 1).toFixed(2)})`"
+          hint="默认 1.00；适当调低（如 0.90）可减少生僻发散词。"
+        >
+          <input
+            type="range"
+            min="0.1"
+            max="1"
+            step="0.05"
+            :value="selectedPreset.topP ?? 1"
+            class="mt-1.5 w-full accent-brand-500"
+            @input="(e) => presets.updatePreset(selectedPreset!.id, { topP: Number((e.target as HTMLInputElement).value) })"
+          />
+        </AppFormField>
+      </div>
 
       <AppFormField label="额外系统提示" hint="追加到角色系统提示末尾。">
         <AppTextarea

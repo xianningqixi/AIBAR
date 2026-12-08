@@ -74,7 +74,7 @@ function resumeLatest() {
             <div v-if="latestChat">
               <dt class="sr-only">最近对话</dt>
               <dd class="text-brand-300">
-                已有 {{ chatCount && chatCount > 1 ? `${chatCount} 段` : '' }}对话 · 上次 {{ formatRelative(latestChat.last_mes) }}
+                {{ chatCount && chatCount > 1 ? `已有 ${chatCount} 段对话` : '已有历史对话' }} · 上次 {{ formatRelative(latestChat.last_mes) }}
               </dd>
             </div>
           </dl>

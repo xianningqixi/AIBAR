@@ -213,4 +213,75 @@ describe('chat store', () => {
     await chat.applySwipe(1, 1)
     expect(chat.messages[1].content).toBe('B')
   })
+
+  it('regenerateLast appends a fresh assistant reply after a trailing user message without overwriting the opening greeting', async () => {
+    vi.mocked(fetchChat).mockResolvedValueOnce({
+      messages: [
+        { role: 'assistant', content: '欢迎来到星象馆。', name: '测试角色' },
+        { role: 'user', content: '我想看看今晚的星图。', name: '旅人' },
+      ],
+      metadata: {},
+      serverHeader: undefined,
+    })
+    await chat.loadChat(character, 'trailing-user-chat')
+    expect(chat.messages).toHaveLength(2)
+
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([{ content: '请随我登上观星台。' }]))
+    await chat.regenerateLast()
+
+    expect(chat.messages).toHaveLength(3)
+    expect(chat.messages[0]).toMatchObject({ role: 'assistant', content: '欢迎来到星象馆。' })
+    expect(chat.messages[1]).toMatchObject({ role: 'user', content: '我想看看今晚的星图。' })
+    expect(chat.messages[2]).toMatchObject({
+      role: 'assistant',
+      content: '请随我登上观星台。',
+      swipes: ['请随我登上观星台。'],
+      swipe_id: 0,
+    })
+  })
+
+  it('preserves per-swipe reasoning blocks across regenerations and swipe switches', async () => {
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([
+      { reasoning: '第一版思考', content: '第一版正文' },
+    ]))
+    await chat.sendMessage('开始推理')
+
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([
+      { reasoning: '第二版思考', content: '第二版正文' },
+    ]))
+    await chat.regenerateLast()
+
+    expect(chat.messages[1].content).toBe('第二版正文')
+    expect(chat.messages[1].reasoning).toBe('第二版思考')
+    expect(chat.messages[1].swipe_reasonings).toEqual({ 0: '第一版思考', 1: '第二版思考' })
+
+    await chat.applySwipe(1, -1)
+    expect(chat.messages[1].content).toBe('第一版正文')
+    expect(chat.messages[1].reasoning).toBe('第一版思考')
+  })
+
+  it('invalidates auto-memory when deleting a message already covered by memory', async () => {
+    vi.mocked(fetchChat).mockResolvedValueOnce({
+      messages: [
+        { role: 'assistant', content: '开场白' },
+        { role: 'user', content: '旧设定消息' },
+        { role: 'assistant', content: '旧回复' },
+      ],
+      metadata: {
+        aibar: {
+          memory: {
+            summary: '玩家提到了旧设定。',
+            messageCount: 3,
+            updatedAt: '2026-12-08T10:00:00Z',
+          },
+        },
+      },
+      serverHeader: undefined,
+    })
+    await chat.loadChat(character, 'memory-rollback-chat')
+    expect(chat.memorySummary).toBe('玩家提到了旧设定。')
+
+    await chat.deleteMessage(1)
+    expect(chat.memorySummary).toBe('')
+  })
 })

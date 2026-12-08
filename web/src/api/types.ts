@@ -45,6 +45,8 @@ export interface Character {
   content_hash?: string
   /** Display-only story introduction; never used as a runtime character prompt. */
   browse_summary?: string
+  creator_notes?: string
+  first_mes_preview?: string
 }
 
 export interface ChatMessage {
@@ -54,6 +56,7 @@ export interface ChatMessage {
   swipes?: string[]
   swipe_id?: number
   reasoning?: string
+  swipe_reasonings?: Record<number, string>
   images?: ImageAsset[]
   mes?: string
   name?: string

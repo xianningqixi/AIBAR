@@ -105,7 +105,9 @@ export function useAiDraft<TDraft>(config: AiDraftConfig<TDraft>) {
     draft.asking = true
     draft.error = ''
     try {
-      const reply = await generateReply(config.buildQuestionsPayload(profile, draft.idea))
+      const payload = config.buildQuestionsPayload(profile, draft.idea)
+      payload.aibar_purpose = 'draft'
+      const reply = await generateReply(payload)
       const questions = parseDraftQuestions(reply)
       if (!questions.length) throw new Error('模型没有返回有效问题')
       const nextAnswers: Record<string, string> = {}
@@ -134,9 +136,9 @@ export function useAiDraft<TDraft>(config: AiDraftConfig<TDraft>) {
     draft.loading = true
     draft.error = ''
     try {
-      const reply = await generateReply(
-        config.buildDraftPayload(profile, draft.idea, draftAnswersText()),
-      )
+      const payload = config.buildDraftPayload(profile, draft.idea, draftAnswersText())
+      payload.aibar_purpose = 'draft'
+      const reply = await generateReply(payload)
       config.applyDraft(config.parseDraft(reply), profile)
       ui.addToast(config.draftReadyMessage, 'success')
     } catch (e: unknown) {

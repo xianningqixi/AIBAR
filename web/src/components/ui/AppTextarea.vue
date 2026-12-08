@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted } from 'vue'
+import { computed, inject, ref, watch, nextTick, onMounted, useAttrs, useId, type ComputedRef } from 'vue'
 
 const props = defineProps<{
   modelValue: string
@@ -13,6 +13,11 @@ const props = defineProps<{
 defineEmits<{
   'update:modelValue': [value: string]
 }>()
+
+const attrs = useAttrs()
+const injectedId = inject<ComputedRef<string> | undefined>('aibar-form-field-id', undefined)
+const fallbackId = useId()
+const resolvedId = computed(() => (attrs.id as string | undefined) || injectedId?.value || fallbackId)
 
 const el = ref<HTMLTextAreaElement>()
 
@@ -30,6 +35,8 @@ onMounted(() => nextTick(resize))
 <template>
   <textarea
     ref="el"
+    :id="resolvedId"
+    :name="($attrs.name as string | undefined) || resolvedId"
     :value="modelValue"
     :placeholder="placeholder"
     :rows="rows ?? 4"

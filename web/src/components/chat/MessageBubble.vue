@@ -15,6 +15,7 @@ const props = defineProps<{
   animate?: boolean
   showActions?: boolean
   isLastAssistant?: boolean
+  isTrailingUser?: boolean
   characterAvatar?: string
   characterName?: string
   mediaActions?: boolean
@@ -50,16 +51,28 @@ const ttsActive = computed(() => tts.currentMessageKey === messageKey.value)
 const ttsBusy = computed(() => ttsActive.value && (tts.isLoadingAudio || tts.isPlaying))
 const canReadAloud = computed(() => props.mediaActions && props.message.role !== 'system' && Boolean(props.message.content.trim()))
 
+const avatarBroken = ref(false)
 const avatarUrl = computed(() => {
-  if (isUser.value) return ''
+  if (isUser.value || avatarBroken.value) return ''
   const avatar = props.characterAvatar
   if (!avatar || avatar === 'none') return ''
   return `/thumbnail?type=avatar&file=${encodeURIComponent(avatar)}`
 })
 
 const hasSwipes = computed(
-  () => Boolean(props.isLastAssistant && props.message.swipes && props.message.swipes.length > 1),
+  () => Boolean(!isUser.value && props.message.swipes && props.message.swipes.length > 1),
 )
+const currentSwipeIdx = computed(() => props.message.swipe_id ?? 0)
+const isAtLastSwipe = computed(() => Boolean(props.message.swipes && currentSwipeIdx.value >= props.message.swipes.length - 1))
+
+function onSwipeRight() {
+  if (props.actionsLocked) return
+  if (isAtLastSwipe.value) {
+    if (props.isLastAssistant) emit('regenerate')
+    return
+  }
+  emit('swipe', props.index, 1)
+}
 
 function startEditing() {
   if (props.actionsLocked) return
@@ -132,6 +145,7 @@ function openLightbox(idx: number) {
         class="h-8 w-8 rounded-full object-cover ring-1 ring-brand-500/40 shadow-sm md:h-10 md:w-10"
         alt=""
         loading="lazy"
+        @error="avatarBroken = true"
       />
       <div
         v-else
@@ -227,27 +241,39 @@ function openLightbox(idx: number) {
         :class="[
           'mt-1 flex flex-wrap items-center gap-0.5 text-ink-muted md:opacity-0 md:transition-opacity md:duration-150 md:group-hover:opacity-100 md:focus-within:opacity-100',
           isUser ? 'flex-row-reverse' : 'flex-row',
-          isLastAssistant ? 'md:opacity-100' : '',
+          (isLastAssistant || isTrailingUser) ? 'md:opacity-100' : '',
         ]"
       >
+        <!-- 末尾悬空用户消息（如积分不足、网络异常或刚删掉上一条回复）：提供醒目的一键生成回复入口 -->
+        <button
+          v-if="isTrailingUser"
+          type="button"
+          class="ml-1 inline-flex items-center gap-1 rounded-full bg-brand-500/15 px-3 py-1 text-xs font-medium text-brand-300 ring-1 ring-brand-500/35 transition-colors hover:bg-brand-500/25 disabled:opacity-40"
+          :disabled="actionsLocked"
+          @click="$emit('regenerate')"
+        >
+          <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+          生成回复
+        </button>
+
         <!-- Swipe 翻页胶囊 -->
         <div v-if="hasSwipes" class="mr-1 inline-flex items-center gap-0.5 rounded-full bg-surface px-2 py-1 ring-1 ring-border-subtle">
           <button
-            class="action-btn"
-            title="上一条"
-            aria-label="上一条"
-            :disabled="actionsLocked"
+            class="action-btn disabled:opacity-30"
+            title="上一条候选"
+            aria-label="上一条候选"
+            :disabled="actionsLocked || currentSwipeIdx <= 0"
             @click="$emit('swipe', index, -1)"
           >
             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
           </button>
-          <span class="px-0.5 text-xs tabular-nums text-ink-secondary">{{ (message.swipe_id ?? 0) + 1 }} / {{ message.swipes!.length }}</span>
+          <span class="px-0.5 text-xs tabular-nums text-ink-secondary">{{ currentSwipeIdx + 1 }} / {{ message.swipes!.length }}</span>
           <button
-            class="action-btn"
-            title="下一条"
-            aria-label="下一条"
-            :disabled="actionsLocked"
-            @click="$emit('swipe', index, 1)"
+            class="action-btn disabled:opacity-30"
+            :title="isAtLastSwipe && isLastAssistant ? '重新生成新候选' : '下一条候选'"
+            :aria-label="isAtLastSwipe && isLastAssistant ? '重新生成新候选' : '下一条候选'"
+            :disabled="actionsLocked || (isAtLastSwipe && !isLastAssistant)"
+            @click="onSwipeRight"
           >
             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
           </button>

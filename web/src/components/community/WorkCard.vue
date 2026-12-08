@@ -25,9 +25,13 @@ function typeLabel(type: CommunityWork['type']): string {
       </div>
       <div class="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-4 text-xs text-ink-muted">
         <span>{{ work.type === 'mod' ? '导入' : '启动' }} {{ work.launchCount }}</span>
-        <span class="inline-flex items-center gap-1" :aria-label="`评分 ${work.ratingAverage.toFixed(1)}，${work.favoriteCount} 人收藏`">
+        <span v-if="work.ratingCount > 0" class="inline-flex items-center gap-1" :aria-label="`评分 ${work.ratingAverage.toFixed(1)}，${work.favoriteCount} 人收藏`">
           <svg class="h-3 w-3 text-warning" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 1.5 12.6 7l6 .6-4.5 4 1.3 5.9L10 14.4 4.6 17.5 5.9 11.6l-4.5-4 6-.6L10 1.5z" /></svg>
           {{ work.ratingAverage.toFixed(1) }} <span class="ml-1">收藏 {{ work.favoriteCount }}</span>
+        </span>
+        <span v-else class="inline-flex items-center gap-2">
+          <span>暂无评分</span>
+          <span>收藏 {{ work.favoriteCount }}</span>
         </span>
         <span v-if="noImage && work.status === 'hidden'" class="text-warning-strong">已下架</span>
       </div>

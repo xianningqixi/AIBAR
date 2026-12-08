@@ -42,9 +42,8 @@ const messageKeys = computed(() => {
 })
 
 const lastAssistantIndex = computed(() => {
-  for (let i = props.messages.length - 1; i >= 0; i--) {
-    if (props.messages[i].role === 'assistant') return i
-  }
+  const lastIdx = props.messages.length - 1
+  if (lastIdx >= 0 && props.messages[lastIdx].role === 'assistant') return lastIdx
   return -1
 })
 
@@ -65,6 +64,7 @@ defineEmits<{
 
 const container = ref<HTMLElement>()
 const atBottom = ref(true)
+let lastTouchY = 0
 
 const THRESHOLD = 120
 
@@ -72,6 +72,24 @@ function updateAtBottom() {
   const el = container.value
   if (!el) return
   atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < THRESHOLD
+}
+
+function onWheelIntent(e: WheelEvent) {
+  if (e.deltaY < -4) {
+    atBottom.value = false
+  }
+}
+
+function onTouchStart(e: TouchEvent) {
+  lastTouchY = e.touches[0]?.clientY ?? 0
+}
+
+function onTouchMove(e: TouchEvent) {
+  const currentY = e.touches[0]?.clientY ?? 0
+  // 手指向下滑（页面内容向上翻阅）时立即解除流式置底吸附
+  if (currentY - lastTouchY > 12) {
+    atBottom.value = false
+  }
 }
 
 function scrollToBottom(smooth = false) {
@@ -113,7 +131,18 @@ onMounted(() => nextTick(() => scrollToBottom()))
 
 <template>
   <div class="relative min-h-0 flex-1 overflow-hidden">
-    <div ref="container" role="region" aria-label="聊天消息" :aria-busy="loading" tabindex="0" class="h-full overflow-y-auto overscroll-contain px-4 py-5 md:py-8" @scroll="updateAtBottom">
+    <div
+      ref="container"
+      role="region"
+      aria-label="聊天消息"
+      :aria-busy="loading"
+      tabindex="0"
+      class="h-full overflow-y-auto overscroll-contain px-4 py-5 md:py-8"
+      @scroll="updateAtBottom"
+      @wheel.passive="onWheelIntent"
+      @touchstart.passive="onTouchStart"
+      @touchmove.passive="onTouchMove"
+    >
       <template v-if="loading">
         <div class="flex justify-center py-10">
           <AppSpinner size="lg" />
@@ -140,7 +169,7 @@ onMounted(() => nextTick(() => scrollToBottom()))
             </div>
             <h3 class="mt-4 text-base font-semibold text-ink-primary">{{ characterName ? `和 ${characterName} 打个招呼` : '开始一段对话' }}</h3>
             <p v-if="characterGreeting" class="mt-2 text-sm leading-relaxed text-ink-secondary">{{ characterGreeting }}</p>
-            <div class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs text-ink-muted ring-1 ring-border-subtle">
+            <div class="mt-4 hidden items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs text-ink-muted ring-1 ring-border-subtle md:inline-flex">
               <span class="text-brand-300">↵</span> Enter 发送
               <span class="mx-1 text-border">·</span>
               <span class="text-brand-300">⇧↵</span> Shift+Enter 换行
@@ -165,6 +194,7 @@ onMounted(() => nextTick(() => scrollToBottom()))
               :is-continuation="idx > 0 && messages[idx - 1].role === msg.role"
               :show-actions="true"
               :is-last-assistant="idx === lastAssistantIndex"
+              :is-trailing-user="idx === messages.length - 1 && msg.role === 'user'"
               :character-avatar="characterAvatar"
               :character-name="characterName"
               :media-actions="mediaActions"
@@ -244,12 +274,14 @@ onMounted(() => nextTick(() => scrollToBottom()))
     <Transition name="fab">
       <button
         v-if="!atBottom"
-        class="absolute bottom-4 right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-surface-elevated/90 text-ink-secondary shadow-elevated ring-1 ring-border backdrop-blur transition-colors hover:text-ink-primary hover:ring-brand-500/50"
+        class="absolute bottom-4 right-4 z-10 flex h-11 items-center gap-1.5 rounded-full bg-surface-elevated/95 px-3.5 text-xs font-medium text-ink-secondary shadow-elevated ring-1 ring-border backdrop-blur transition-colors hover:text-ink-primary hover:ring-brand-500/50"
         title="回到底部"
         aria-label="回到底部"
         @click="scrollToBottom(true)"
       >
-        <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" /></svg>
+        <span v-if="isStreaming" class="h-2 w-2 animate-pulse rounded-full bg-brand-400" />
+        <span v-if="isStreaming">生成中</span>
+        <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" /></svg>
       </button>
     </Transition>
   </div>

@@ -63,6 +63,12 @@ export const useUiStore = defineStore('ui', () => {
     theme.value = preference
   }
 
+  function reset() {
+    sidePanelOpen.value = false
+    modelDrawerOpen.value = false
+    toasts.value = []
+  }
+
   watch(theme, (preference) => {
     if (isBrowser) localStorage.setItem(THEME_STORAGE_KEY, preference)
     applyTheme(preference)
@@ -83,5 +89,6 @@ export const useUiStore = defineStore('ui', () => {
     toggleSidePanel,
     toggleModelDrawer,
     setTheme,
+    reset,
   }
 })

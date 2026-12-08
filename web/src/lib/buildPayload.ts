@@ -152,6 +152,15 @@ export function buildGeneratePayload(
     memorySummary,
   )
   const messages = [{ role: 'system', content: systemPrompt }, ...recentMessages]
+  const effectiveConfig: ModelProfile = preset
+    ? {
+        ...config,
+        temperature: typeof preset.temperature === 'number' ? preset.temperature : config.temperature,
+        topP: typeof preset.topP === 'number' ? preset.topP : config.topP,
+        presencePenalty: typeof preset.presencePenalty === 'number' ? preset.presencePenalty : config.presencePenalty,
+        frequencyPenalty: typeof preset.frequencyPenalty === 'number' ? preset.frequencyPenalty : config.frequencyPenalty,
+      }
+    : config
 
-  return buildChatCompletionPayload(config, messages, character, userName)
+  return buildChatCompletionPayload(effectiveConfig, messages, character, userName)
 }

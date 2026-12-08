@@ -9,6 +9,7 @@ import { downloadTextFile } from '@/lib/download'
 import { getMetadataAibar } from '@/lib/chatMetadata'
 import { useCharactersStore } from './characters'
 import { useChatStore } from './chat'
+import { useRecentChatsStore } from './recentChats'
 import { useStoriesStore } from './stories'
 import { useUiStore } from './ui'
 
@@ -55,6 +56,7 @@ export const useChatFilesStore = defineStore('chatFiles', () => {
     const ui = useUiStore()
     try {
       await renameChat(character.name, entry.file_name, nextName.trim(), character.avatar)
+      useRecentChatsStore().reset()
       ui.addToast('聊天已重命名', 'success')
       await loadList(character)
       return true
@@ -69,6 +71,8 @@ export const useChatFilesStore = defineStore('chatFiles', () => {
     const ui = useUiStore()
     try {
       await deleteChat(character.name, entry.file_name, character.avatar)
+      useRecentChatsStore().reset()
+      void useCharactersStore().load(true)
       ui.addToast('聊天已删除', 'success')
       await loadList(character)
       return true
@@ -100,6 +104,8 @@ export const useChatFilesStore = defineStore('chatFiles', () => {
     importing.value = true
     try {
       await importChat(character.avatar, character.name, file)
+      useRecentChatsStore().reset()
+      void useCharactersStore().load(true)
       ui.addToast(`已导入 ${file.name}`, 'success')
       await loadList(character)
       return true

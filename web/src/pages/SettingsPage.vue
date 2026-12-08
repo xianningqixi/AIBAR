@@ -69,9 +69,11 @@ const themeOptions = [
 ]
 
 const cards = computed(() => [
-  { key: 'presets', label: '预设', count: presets.presets.length, icon: 'book' },
-  { key: 'personas', label: '身份', count: personas.personas.length, icon: 'users' },
-  { key: 'model', label: '模型', count: models.profiles.length, icon: 'cog', locked: !session.isAdmin },
+  { key: 'presets', label: '预设', count: presets.presets.length, icon: 'book', locked: false },
+  { key: 'personas', label: '身份', count: personas.personas.length, icon: 'users', locked: false },
+  ...(session.isAdmin
+    ? [{ key: 'model', label: '模型', count: models.profiles.length, icon: 'cog', locked: false }]
+    : []),
   { key: 'image', label: '图片', count: imageHistory.value.length, icon: 'image', locked: false },
 ])
 
@@ -127,7 +129,7 @@ watch(
         <!-- 概览计数 + 外观 -->
         <AppCard padding="sm">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="grid grid-cols-4 gap-2">
+            <div class="grid gap-2" :class="session.isAdmin ? 'grid-cols-4' : 'grid-cols-3'">
               <button
                 v-for="card in cards"
                 :key="card.key"
@@ -169,24 +171,18 @@ watch(
         </AppCard>
 
         <!-- 移动端没有常驻侧栏，用快捷入口补齐资料库导航 -->
-        <nav class="grid grid-cols-3 gap-3 md:hidden" aria-label="资料库快捷入口">
-          <button class="inline-flex items-center justify-center gap-2 rounded-lg bg-surface px-2 py-3 text-sm font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/characters')">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-            </svg>
+        <nav class="grid grid-cols-4 gap-2 md:hidden" aria-label="资料库快捷入口">
+          <button class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-2.5 text-xs font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/characters')">
             角色库
           </button>
-          <button class="inline-flex items-center justify-center gap-2 rounded-lg bg-surface px-2 py-3 text-sm font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/worlds')">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-            </svg>
+          <button class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-2.5 text-xs font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/stories')">
+            故事卡
+          </button>
+          <button class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-2.5 text-xs font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/worlds')">
             世界书
           </button>
-          <button class="inline-flex items-center justify-center gap-2 rounded-lg bg-surface px-2 py-3 text-sm font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/mods')">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
-            </svg>
-            提示词 MOD
+          <button class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-surface px-2 py-2.5 text-xs font-medium text-ink-secondary ring-1 ring-border-subtle transition-colors hover:bg-surface-elevated" @click="router.push('/mods')">
+            MOD
           </button>
         </nav>
 

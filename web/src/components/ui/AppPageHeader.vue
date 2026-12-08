@@ -41,9 +41,19 @@ const maxWidthClass = computed(() => {
   return map[props.width]
 })
 
+function hasSafeInAppHistory(): boolean {
+  if (typeof window === 'undefined') return false
+  const back = window.history.state?.back
+  if (typeof back !== 'string' || !back) return false
+  if (/^\/(?:login|register)(?:[/?#]|$)/i.test(back)) return false
+  return true
+}
+
 function goBack() {
   emit('back')
-  if (props.backTo) {
+  if (hasSafeInAppHistory()) {
+    router.back()
+  } else if (props.backTo) {
     router.push(props.backTo)
   } else if (window.history.length > 1) {
     router.back()

@@ -22,6 +22,7 @@ const coverSrc = computed(() =>
   <div
     role="button"
     tabindex="0"
+    style="content-visibility: auto; contain-intrinsic-size: 280px;"
     class="resource-card group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     :aria-label="`查看 ${character.name} 的完整介绍`"
     @mouseenter="emit('prefetch', character)"
@@ -36,7 +37,7 @@ const coverSrc = computed(() =>
         class="absolute right-2.5 top-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full backdrop-blur transition-all duration-150 active:scale-90"
         :class="isFav
           ? 'bg-black/60 text-warning shadow-sm opacity-100'
-          : 'bg-black/40 text-white/80 opacity-0 hover:bg-black/65 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100'"
+          : 'touch-always-visible bg-black/40 text-white/80 opacity-0 hover:bg-black/65 hover:text-white group-hover:opacity-100 group-focus-within:opacity-100'"
         :aria-label="isFav ? `取消收藏 ${character.name}` : `收藏 ${character.name}`"
         :aria-pressed="isFav"
         :title="isFav ? '取消收藏' : '收藏角色'"

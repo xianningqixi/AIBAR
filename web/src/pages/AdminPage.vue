@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   createInvite,
   getAdminOverview,
@@ -30,6 +31,7 @@ import AppPageHeader from '@/components/ui/AppPageHeader.vue'
 import AppSegmentedControl from '@/components/ui/AppSegmentedControl.vue'
 import AppSpinner from '@/components/ui/AppSpinner.vue'
 
+const router = useRouter()
 const session = useSessionStore()
 const ui = useUiStore()
 const billing = useBillingStore()
@@ -309,7 +311,16 @@ watch(
 
 <template>
   <div class="min-h-[100dvh] bg-bg">
-    <AppPageHeader title="管理后台" subtitle="账号、邀请码、积分与审核" back-to="/account" />
+    <AppPageHeader title="管理后台" subtitle="账号审核、邀请码与积分额度卡" back-to="/account" mobile-actions-below>
+      <template #actions>
+        <AppButton size="sm" variant="secondary" @click="router.push('/settings')">
+          模型 / 图像 / 语音设置
+        </AppButton>
+        <AppButton size="sm" variant="secondary" @click="router.push('/hub?source=discord')">
+          Discord 角色同步
+        </AppButton>
+      </template>
+    </AppPageHeader>
     <div v-if="session.isAdmin && accountLoading && pointLoading && !overview && !pointOverview" class="py-20"><AppSpinner size="lg" /></div>
     <main v-else-if="session.isAdmin" class="mx-auto max-w-6xl space-y-6 px-5 py-6 md:px-8 lg:px-10">
       <div class="sticky top-16 z-20 -mx-5 mb-2 border-b border-border bg-bg/95 px-5 py-2 backdrop-blur md:-mx-8 md:px-8 lg:-mx-10 lg:px-10">

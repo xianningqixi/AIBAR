@@ -61,10 +61,25 @@ export interface CommunityComment {
   mine: boolean
 }
 
+export interface CommunityWorkPreview {
+  characterName?: string
+  openingGreeting?: string
+  scenario?: string
+  description?: string
+  alternateGreetingCount?: number
+}
+
+export interface CommunityLaunchedCopyRef {
+  avatar: string
+  storyId?: string
+}
+
 export interface CommunityWorkDetail extends CommunityWork {
   versions: CommunityWorkVersion[]
   comments: CommunityComment[]
   mod?: CommunityModSnapshot
+  preview?: CommunityWorkPreview
+  myLaunchedCopy?: CommunityLaunchedCopyRef
 }
 
 export interface CommunityWorkList {

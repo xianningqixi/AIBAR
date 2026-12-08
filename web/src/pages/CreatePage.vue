@@ -25,11 +25,20 @@ function normalizeMode(value: unknown): CreateMode {
 }
 
 function normalizeKind(value: unknown): CreateKind {
-  return value === 'character' ? 'character' : 'story'
+  return value === 'story' ? 'story' : 'character'
 }
 
 const activeMode = ref<CreateMode>(normalizeMode(route.query.mode))
 const activeKind = ref<CreateKind>(normalizeKind(route.query.kind))
+const brokenThumbs = ref<Record<string, boolean>>({})
+
+function formatChatFootprint(bytes?: number): string {
+  const n = Number(bytes || 0)
+  if (n <= 0) return '尚未对话'
+  if (n < 1024) return `已对话 · ${n} B`
+  if (n < 1024 * 1024) return `已对话 · ${(n / 1024).toFixed(1)} KB`
+  return `已对话 · ${(n / (1024 * 1024)).toFixed(1)} MB`
+}
 
 const modeCards = [
   {
@@ -45,8 +54,8 @@ const modeCards = [
 ]
 
 const kindTabs = [
-  { key: 'story' as const, label: '故事开局' },
   { key: 'character' as const, label: '角色卡' },
+  { key: 'story' as const, label: '故事开局' },
 ]
 
 watch([activeMode, activeKind], ([mode, kind]) => {
@@ -141,7 +150,8 @@ onMounted(async () => {
       mobile-only-back
     >
       <template #actions>
-        <AppButton size="sm" variant="secondary" @click="router.push('/hub')">导入资源</AppButton>
+        <AppButton size="sm" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
+        <AppButton size="sm" variant="secondary" @click="router.push('/hub')">去社区找卡</AppButton>
       </template>
     </AppPageHeader>
 
@@ -255,17 +265,19 @@ onMounted(async () => {
               >
                 <div class="flex flex-1 gap-4">
                   <img
-                    v-if="character.avatar && character.avatar !== 'none'"
-                    :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}`"
+                    v-if="character.avatar && character.avatar !== 'none' && !brokenThumbs[character.avatar]"
+                    :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}${character.content_hash ? `&v=${encodeURIComponent(character.content_hash.slice(0, 16))}` : ''}`"
                     class="h-20 w-14 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
                     loading="lazy"
+                    alt=""
+                    @error="brokenThumbs[character.avatar] = true"
                   />
                   <div v-else class="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-lg font-semibold text-brand-300 ring-1 ring-border-subtle">
-                    C
+                    {{ (character.name || 'C').slice(0, 1) }}
                   </div>
                   <div class="flex min-w-0 flex-1 flex-col">
                     <h4 class="truncate text-base font-semibold text-ink-primary">{{ character.name }}</h4>
-                    <p class="mt-1 text-xs text-ink-muted">{{ character.chat_size ? `${character.chat_size} 条聊天` : '未开始' }}</p>
+                    <p class="mt-1 text-xs text-ink-muted">{{ formatChatFootprint(character.chat_size) }}</p>
                     <p class="mt-auto line-clamp-2 min-h-[2.75rem] pt-2 text-sm leading-relaxed text-ink-secondary">
                       {{ getCharacterBrowseSummary(character) || '暂无故事简介' }}
                     </p>

@@ -18,6 +18,7 @@ import { useWorldInfoStore } from '@/stores/worldInfo'
 import { useChatFilesStore } from '@/stores/chatFiles'
 import { useRecentChatsStore } from '@/stores/recentChats'
 import { useCommunityCatalogStore } from '@/stores/communityCatalog'
+import { useUiStore } from '@/stores/ui'
 import { clearLegacyDiscordImportQueue } from '@/lib/accountStorage'
 import { clearWorldInfoCache } from '@/lib/worldInfoMatch'
 import AppToast from './components/ui/AppToast.vue'
@@ -62,6 +63,7 @@ watch(
     useChatFilesStore().reset()
     useRecentChatsStore().reset()
     useCommunityCatalogStore().reset()
+    useUiStore().reset()
     clearSettingsSharedState()
     if (!handle) {
       if (session.booted && !route.meta.public) {

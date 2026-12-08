@@ -3,7 +3,7 @@ const sections: Record<string, string[]> = {
   browse: ['browse', 'characterDetail', 'chat'],
   create: ['create', 'characterNew', 'characterEdit', 'storyNew', 'storyEdit', 'storyDetail'],
   hub: ['communityHub', 'communityWork', 'publish', 'webApp'],
-  library: ['characters', 'worlds', 'mods'],
+  library: ['characters', 'stories', 'worlds', 'mods'],
   account: ['account', 'settings', 'admin'],
 }
 

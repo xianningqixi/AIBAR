@@ -71,7 +71,31 @@ const detailAnalysis = computed(() => detailCharacter.value && !detailLoading.va
   ? analyzeCharacterRuntime(detailCharacter.value) : null)
 const detailLatestChatInfo = computed(() => findLatestChatForCharacter(detailCharacter.value, chatEntries.value, store.list))
 const modelPickerOpen = ref(false)
-const searchQuery = ref('')
+const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const debouncedSearch = ref(searchQuery.value)
+const BROWSE_PAGE_BATCH = 48
+const visibleCharCount = ref(BROWSE_PAGE_BATCH)
+const brokenChatThumbs = ref<Record<string, boolean>>({})
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(searchQuery, (next) => {
+  visibleCharCount.value = BROWSE_PAGE_BATCH
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  if (!next.trim()) {
+    debouncedSearch.value = ''
+    return
+  }
+  searchDebounceTimer = setTimeout(() => {
+    debouncedSearch.value = next
+  }, 140)
+})
+
+watch(() => route.query.q, (q) => {
+  if (typeof q === 'string' && q !== searchQuery.value) {
+    searchQuery.value = q
+    debouncedSearch.value = q
+  }
+})
 const {
   dialogOpen: compatDialogOpen,
   launching: compatLaunching,
@@ -89,14 +113,13 @@ const searchPlaceholder = computed(() => {
 })
 
 function includesQuery(fields: Array<string | undefined | null>): boolean {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = debouncedSearch.value.trim().toLowerCase()
   if (!q) return true
   return fields.some((f) => (f || '').toLowerCase().includes(q))
 }
 
 watch(activeTab, (tab) => {
   if (route.query.tab !== tab) void router.replace({ query: { ...route.query, tab } })
-  searchQuery.value = ''
   if (tab === 'chats') void recentStore.load(true)
   if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 })
@@ -460,7 +483,7 @@ const filteredCharacters = computed(() => {
     const wanted = new Set(activeCharTags.value)
     list = list.filter((c) => getCharacterTags(c).some((tag) => wanted.has(String(tag))))
   }
-  if (searchQuery.value.trim()) {
+  if (debouncedSearch.value.trim()) {
     list = list.filter((c) =>
       includesQuery([c.name, getCharacterBrowseSummary(c), getCharacterTags(c).join(' ')]),
     )
@@ -468,15 +491,17 @@ const filteredCharacters = computed(() => {
   return list
 })
 
+const visibleCharacters = computed(() => filteredCharacters.value.slice(0, visibleCharCount.value))
+
 const filteredStories = computed(() => {
-  if (!searchQuery.value.trim()) return stories.value
+  if (!debouncedSearch.value.trim()) return stories.value
   return stories.value.filter((s) =>
     includesQuery([s.title, s.summary, s.scenario, (s.tags || []).join(' '), getStoryCharacter(s)?.name]),
   )
 })
 
 const filteredChats = computed(() => {
-  if (!searchQuery.value.trim()) return sortedChats.value
+  if (!debouncedSearch.value.trim()) return sortedChats.value
   return sortedChats.value.filter((entry) =>
     includesQuery([getChatTitle(entry), getChatCharacterName(entry), entry.mes]),
   )
@@ -520,7 +545,33 @@ onMounted(() => { void loadBrowseData() })
   <div class="min-h-[100dvh] bg-bg">
     <header class="flex items-center justify-between border-b border-border-subtle px-4 py-3 md:hidden">
       <span class="flex items-center gap-2 text-lg font-semibold tracking-wide"><span class="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-gradient text-sm text-white">A</span>AIBAR</span>
-      <AppButton variant="secondary" size="sm" @click="router.push('/create?kind=character')">创建角色</AppButton>
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          class="flex h-9 w-9 items-center justify-center rounded-lg text-ink-secondary transition-colors hover:bg-ink-primary/[0.06] hover:text-ink-primary"
+          :aria-label="ui.theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+          @click="ui.setTheme(ui.theme === 'dark' ? 'light' : 'dark')"
+        >
+          <svg v-if="ui.theme === 'dark'" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364-.707-.707M6.343 6.343l-.707-.707m12.728 0-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="flex h-9 w-9 items-center justify-center rounded-lg text-ink-secondary transition-colors hover:bg-ink-primary/[0.06] hover:text-ink-primary"
+          aria-label="设置"
+          @click="router.push('/settings')"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+        <AppButton variant="secondary" size="sm" @click="router.push('/create?kind=character')">创建角色</AppButton>
+      </div>
     </header>
     <main class="page-shell">
       <div class="space-y-4">
@@ -529,10 +580,30 @@ onMounted(() => { void loadBrowseData() })
             <h1 class="text-2xl font-semibold tracking-tight">今天想和谁聊？</h1>
             <p class="mt-1 text-sm leading-5 text-ink-secondary">遇见一个角色，开启一段属于你的故事。</p>
           </div>
-          <AppButton variant="secondary" class="hidden md:inline-flex" @click="router.push('/create?kind=character')">
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14M5 12h14" /></svg>
-            创建角色
-          </AppButton>
+          <div class="hidden items-center gap-2 md:flex">
+            <AppButton variant="secondary" @click="router.push('/hub')">
+              逛社区找卡
+            </AppButton>
+            <AppButton variant="secondary" @click="router.push('/create?kind=character')">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" d="M12 5v14M5 12h14" /></svg>
+              创建角色
+            </AppButton>
+          </div>
+        </section>
+
+        <!-- 新手冷启动社区引导卡片：仅在私人库 <= 1 张默认卡且无搜索时展示 -->
+        <section
+          v-if="!loading && store.browseCharacters.length <= 1 && !searchQuery.trim()"
+          class="flex flex-col gap-3 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div class="min-w-0">
+            <p class="text-sm font-semibold text-ink-primary">刚来到 AIBAR？去社区广场挑选现成的角色与故事开局</p>
+            <p class="mt-0.5 text-xs text-ink-secondary">这里展示的是你的私人角色目录；社区中的角色卡点击「开始聊天」即可一键复制进你的私人空间。</p>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <AppButton size="sm" variant="gradient" @click="router.push('/hub')">浏览社区作品 →</AppButton>
+            <AppButton size="sm" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
+          </div>
         </section>
         <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:flex md:flex-wrap md:gap-3">
           <SearchInput v-model="searchQuery" :placeholder="searchPlaceholder" class="col-span-2 min-w-0 md:min-w-[min(100%,16rem)] md:flex-1" />
@@ -575,7 +646,7 @@ onMounted(() => { void loadBrowseData() })
               </button>
             </div>
             <div
-              class="relative -mx-1 flex gap-3 overflow-x-auto px-1 pb-1"
+              class="relative -mx-1 flex gap-3 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               aria-label="最近在聊"
             >
               <button
@@ -585,12 +656,13 @@ onMounted(() => { void loadBrowseData() })
                 @click="openChatEntry(entry)"
               >
                 <img
-                  v-if="chatThumbnail(entry)"
+                  v-if="chatThumbnail(entry) && !brokenChatThumbs[entry.avatar || entry.file_name]"
                   :src="chatThumbnail(entry)"
                   loading="lazy"
                   decoding="async"
                   alt=""
                   class="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
+                  @error="brokenChatThumbs[entry.avatar || entry.file_name] = true"
                 />
                 <div v-else class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500/30 to-accent-500/20 text-xl ring-1 ring-border-subtle">💬</div>
                 <div class="min-w-0 flex-1">
@@ -673,7 +745,7 @@ onMounted(() => { void loadBrowseData() })
               <!-- 标签单行横滑 -->
               <div
                 v-if="popularTags.length"
-                class="relative -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1"
+                class="relative -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 role="group"
                 aria-label="标签筛选"
               >
@@ -714,39 +786,50 @@ onMounted(() => { void loadBrowseData() })
               <AppEmpty
                 v-else-if="!store.browseCharacters.length"
                 icon="box"
-                title="还没有角色卡"
-                description="去创作入口创建角色，或者在角色管理里导入 PNG 角色卡。"
+                title="私人空间还没有角色卡"
+                description="可以去社区广场挑选现成的热门角色，或者本地导入 / 原创创建角色。"
               >
                 <template #actions>
-                  <AppButton size="md" variant="secondary" @click="router.push('/characters')">导入</AppButton>
-                  <AppButton size="md" @click="router.push('/create?kind=character')">去创作</AppButton>
+                  <AppButton size="md" variant="gradient" @click="router.push('/hub')">去社区挑角色</AppButton>
+                  <AppButton size="md" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
+                  <AppButton size="md" variant="secondary" @click="router.push('/create?kind=character')">原创角色</AppButton>
                 </template>
               </AppEmpty>
               <AppEmpty
                 v-else-if="!filteredCharacters.length"
                 icon="search"
-                title="没有匹配的角色"
-                :description="searchQuery.trim() ? '换个关键词，或重置筛选。' : '试试切换筛选条件。'"
+                title="私人库中没有匹配的角色"
+                :description="searchQuery.trim() ? '换个关键词，或直接去社区广场搜索更多作品。' : '试试切换筛选条件。'"
               >
                 <template #actions>
-                  <AppButton size="md" variant="secondary" @click="charFilter = 'all'; searchQuery = ''; activeCharTags = []">显示全部</AppButton>
+                  <AppButton v-if="searchQuery.trim()" size="md" variant="gradient" @click="router.push({ path: '/hub', query: { q: searchQuery.trim() } })">
+                    去社区搜索「{{ searchQuery.trim() }}」
+                  </AppButton>
+                  <AppButton size="md" variant="secondary" @click="charFilter = 'all'; searchQuery = ''; activeCharTags = []">重置筛选</AppButton>
                 </template>
               </AppEmpty>
 
-              <div v-else :class="noImage ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3' : 'resource-grid'">
-                <BrowseCharacterCard
-                  v-for="(c, index) in filteredCharacters"
-                  :key="c.avatar"
-                  :character="c"
-                  :variant-label="characterVariantLabels.get(c.avatar)"
-                  :compact="noImage"
-                  :eager="index < 4"
-                  @click="openCharacter(c)"
-                  @toggle-fav="handleToggleFav"
-                  @prefetch="schedulePrefetch"
-                  @cancel-prefetch="cancelPrefetch"
-                />
-              </div>
+              <template v-else>
+                <div :class="noImage ? 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3' : 'resource-grid'">
+                  <BrowseCharacterCard
+                    v-for="(c, index) in visibleCharacters"
+                    :key="c.avatar"
+                    :character="c"
+                    :variant-label="characterVariantLabels.get(c.avatar)"
+                    :compact="noImage"
+                    :eager="index < 4"
+                    @click="openCharacter(c)"
+                    @toggle-fav="handleToggleFav"
+                    @prefetch="schedulePrefetch"
+                    @cancel-prefetch="cancelPrefetch"
+                  />
+                </div>
+                <div v-if="filteredCharacters.length > visibleCharCount" class="mt-6 flex justify-center">
+                  <AppButton variant="secondary" size="md" @click="visibleCharCount += BROWSE_PAGE_BATCH">
+                    加载更多角色（已显示 {{ visibleCharacters.length }} / {{ filteredCharacters.length }}）
+                  </AppButton>
+                </div>
+              </template>
             </section>
 
             <!-- 故事卡列表 -->
@@ -757,12 +840,13 @@ onMounted(() => { void loadBrowseData() })
               <AppEmpty
                 v-else-if="storiesStore.loaded && !stories.length"
                 icon="book"
-                title="还没有故事卡"
-                description="故事卡是可复用开局模板 — 绑定角色、场景、开场消息和默认 MOD。创建后每次都能基于同一设定快速开新存档。"
+                title="还没有故事开局卡"
+                description="故事卡是绑定角色、特定剧本场景与开场消息的可复用模板；可从社区克隆、导入 JSON 或自己创作。"
               >
                 <template #actions>
-                  <AppButton size="md" @click="router.push('/create?kind=story')">去创作</AppButton>
-                  <AppButton size="md" variant="secondary" @click="focusTab('characters')">先挑角色</AppButton>
+                  <AppButton size="md" variant="gradient" @click="router.push('/hub')">逛社区故事</AppButton>
+                  <AppButton size="md" variant="secondary" @click="router.push('/stories')">导入故事 JSON</AppButton>
+                  <AppButton size="md" variant="secondary" @click="router.push('/create?kind=story')">原创故事</AppButton>
                 </template>
               </AppEmpty>
               <AppEmpty

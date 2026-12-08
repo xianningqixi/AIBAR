@@ -30,6 +30,7 @@ import {
 } from '@/lib/aiDraft'
 import { useAiDraft } from '@/composables/useAiDraft'
 import { buildCharacterImagePrompt } from '@/lib/imagePrompts'
+import { characterCover } from '@/lib/characterMeta'
 
 const route = useRoute()
 const router = useRouter()
@@ -68,14 +69,15 @@ watch(uploadedAvatarFile, (file) => {
   }
 })
 
-const editorSections = [
-  { id: 'draft-card', label: 'AI 起草' },
+const editorSections = computed(() => [
+  ...(!isEdit.value ? [{ id: 'draft-card', label: 'AI 起草' }] : []),
   { id: 'basic-card', label: '人物设定' },
   { id: 'image-card', label: '角色图片' },
   { id: 'chat-card', label: '对话样本' },
   { id: 'advanced-card', label: '高级字段' },
   { id: 'test-card', label: '试聊检查' },
-]
+])
+const canGenerateImage = computed(() => session.isAdmin || Boolean(imageGen.sharedConfig?.enabled))
 const activeSection = ref('basic-card')
 function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -139,6 +141,7 @@ const {
     if (result.alternate_greetings.length) {
       form.alternate_greetings = result.alternate_greetings.join('\n')
     }
+    scrollToSection('basic-card')
   },
 })
 
@@ -178,14 +181,21 @@ function payload() {
   }
 }
 
-// 未保存离开保护：表单与最近一次保存/载入的快照不一致时拦一次确认。
+// 未保存离开保护：表单、暂存头像或 AI 起草草稿未落盘时拦一次确认。
 let savedFormSnapshot = JSON.stringify(form)
 function markFormSaved() {
   savedFormSnapshot = JSON.stringify(form)
 }
+function hasUnsavedChanges(): boolean {
+  if (JSON.stringify(form) !== savedFormSnapshot) return true
+  if (!isEdit.value && (uploadedAvatarFile.value || generatedAvatar.value || draft.idea.trim() || draft.questions.length)) {
+    return true
+  }
+  return false
+}
 onBeforeRouteLeave(async () => {
-  if (JSON.stringify(form) === savedFormSnapshot) return true
-  return confirmDialog({ title: '离开页面？', message: '有未保存的修改，确定离开吗？AI 生成的草稿也会一并丢失。' })
+  if (!hasUnsavedChanges()) return true
+  return confirmDialog({ title: '离开页面？', message: '有未保存的修改，确定离开吗？AI 生成的草稿或未保存头像也会一并丢失。' })
 })
 
 async function save() {
@@ -199,22 +209,29 @@ async function save() {
       await editCharacter(avatar.value, payload())
       markFormSaved()
       ui.addToast('角色已保存', 'success')
+      await chars.load()
+      router.push(`/character/${encodeURIComponent(avatar.value)}`)
     } else {
       const result = await createCharacter(payload())
-      markFormSaved()
-      ui.addToast('角色已创建', 'success')
       if (typeof result === 'string') {
         if (generatedAvatar.value) {
           await editCharacterAvatar(result, await blobFromAsset(generatedAvatar.value), generatedAvatar.value.fileName)
         } else if (uploadedAvatarFile.value) {
           await editCharacterAvatar(result, uploadedAvatarFile.value, uploadedAvatarFile.value.name)
         }
-        router.push(`/character/${encodeURIComponent(result)}/edit`)
       }
-    }
-    await chars.load()
-    if (isEdit.value) {
-      router.push('/characters')
+      uploadedAvatarFile.value = null
+      generatedAvatar.value = null
+      draft.idea = ''
+      draft.questions = []
+      markFormSaved()
+      ui.addToast('角色已创建', 'success')
+      await chars.load()
+      if (typeof result === 'string') {
+        router.push(`/character/${encodeURIComponent(result)}`)
+      } else {
+        router.push('/characters')
+      }
     }
   } catch (e: unknown) {
     ui.addToast(`保存失败：${getApiErrorMessage(e)}`, 'error')
@@ -258,7 +275,7 @@ const avatarPreview = computed(() => {
   if (uploadedAvatarUrl.value) return uploadedAvatarUrl.value
   if (generatedAvatar.value?.url) return generatedAvatar.value.url
   if (original.value?.avatar && original.value.avatar !== 'none') {
-    return `/characters/${encodeURIComponent(original.value.avatar)}`
+    return characterCover(original.value.avatar, 'cover', original.value.content_hash)
   }
   return ''
 })
@@ -353,6 +370,7 @@ async function runTest() {
       worldInfoText,
       [],
     )
+    ;(payload as Record<string, unknown>).aibar_purpose = 'test'
     const reply = await generateReply(payload)
     test.result = reply || '(模型返回了空响应)'
   } catch (e: unknown) {
@@ -367,7 +385,7 @@ onMounted(async () => {
   const [, , , loadedCharacter] = await Promise.all([
     worldInfoStore.load().catch(() => undefined),
     models.loadSecrets(),
-    session.isAdmin ? imageGen.load() : Promise.resolve(),
+    imageGen.load().catch(() => undefined),
     isEdit.value
       ? fetchCharacter(avatar.value).catch((error: unknown) => ({ __loadError: error }))
       : Promise.resolve(null),
@@ -397,7 +415,7 @@ onMounted(async () => {
       if (entry.isIntersecting) activeSection.value = entry.target.id
     }
   }, { rootMargin: '-20% 0px -60% 0px', threshold: 0 })
-  editorSections.forEach((s) => {
+  editorSections.value.forEach((s) => {
     const el = document.getElementById(s.id)
     if (el) sectionObserver?.observe(el)
   })
@@ -455,94 +473,106 @@ onBeforeUnmount(() => {
           :default-open="true"
         >
           <template #summary>一句话描述想法，模型会把名称、设定、开场白和示例对话填成初稿</template>
-          <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="flex flex-wrap gap-2">
-            <AppButton
-              size="sm"
-              variant="secondary"
-              :loading="draft.asking"
-              :disabled="draft.asking || draft.loading"
-              @click="askDraftQuestions"
-            >
-              让 AI 追问
-            </AppButton>
-            <AppButton
-              size="sm"
-              variant="gradient"
-              :loading="draft.loading"
-              :disabled="draft.asking || draft.loading"
-              @click="draftWithAi"
-            >
-              生成并填入
-            </AppButton>
+          <div class="grid gap-3 md:grid-cols-[1fr_260px]">
+            <AppFormField label="角色想法">
+              <AppTextarea
+                v-model="draft.idea"
+                :rows="3"
+                auto-grow
+                placeholder="例如：住在旧图书馆里的温柔占星师，知道玩家遗忘的秘密。"
+              />
+            </AppFormField>
+            <AppFormField label="起草模型">
+              <AppSelect v-model="draft.profileId">
+                <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
+                  {{ p.name }} · {{ p.model }}
+                </option>
+              </AppSelect>
+            </AppFormField>
           </div>
-        </div>
 
-        <div class="grid gap-3 md:grid-cols-[1fr_260px]">
-          <AppFormField label="角色想法">
-            <AppTextarea
-              v-model="draft.idea"
-              :rows="3"
-              auto-grow
-              placeholder="例如：住在旧图书馆里的温柔占星师，知道玩家遗忘的秘密。"
-            />
-          </AppFormField>
-          <AppFormField label="使用 Profile">
-            <AppSelect v-model="draft.profileId">
-              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
-                {{ p.name }} · {{ p.model }}
-              </option>
-            </AppSelect>
-          </AppFormField>
-        </div>
-
-        <div v-if="draft.questions.length" class="space-y-3 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
-          <h4 class="text-xs font-semibold text-ink-muted">关键问题</h4>
-          <div
-            v-for="(question, index) in draft.questions"
-            :key="question.id"
-            class="space-y-2"
-          >
-            <div class="border-l-2 border-brand-500/40 bg-surface pl-3 pr-2 py-2 rounded-r-lg">
-              <p class="text-sm font-medium text-ink-secondary">
-                <span class="text-brand-300">Q{{ index + 1 }}.</span> {{ question.question }}
-              </p>
-              <p v-if="question.hint" class="mt-1 text-xs text-ink-muted">
-                {{ question.hint }}
-              </p>
-            </div>
-            <div v-if="question.options.length" class="flex flex-wrap gap-2">
-              <button
-                v-for="option in question.options"
-                :key="option"
-                type="button"
-                class="max-w-full whitespace-normal break-words rounded-full px-3 py-1.5 text-left text-xs leading-relaxed ring-1 transition"
-                :class="isDraftOptionSelected(question, option)
-                  ? 'bg-brand-500/20 text-brand-100 ring-brand-400/70'
-                  : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-brand-400/40'"
-                @click="selectDraftOption(question, option)"
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <p class="text-xs text-ink-muted">可直接生成初稿，或先让 AI 提出 3 个细节问题再按偏好生成。</p>
+            <div class="flex flex-wrap gap-2">
+              <AppButton
+                size="sm"
+                variant="secondary"
+                :loading="draft.asking"
+                :disabled="draft.asking || draft.loading"
+                @click="askDraftQuestions"
               >
-                {{ option }}
-              </button>
-              <button
-                type="button"
-                class="max-w-full whitespace-normal break-words rounded-full px-3 py-1.5 text-left text-xs leading-relaxed ring-1 transition"
-                :class="isCustomDraftAnswer(question)
-                  ? 'bg-accent-500/15 text-accent-200 ring-accent-300/60'
-                  : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-accent-300/40'"
-                @click="useCustomDraftAnswer(question)"
+                让 AI 追问
+              </AppButton>
+              <AppButton
+                size="sm"
+                variant="gradient"
+                :loading="draft.loading"
+                :disabled="draft.asking || draft.loading"
+                @click="draftWithAi"
               >
-                其他
-              </button>
+                生成并填入
+              </AppButton>
             </div>
-            <AppTextarea
-              v-model="draft.answers[question.id]"
-              :rows="2"
-              auto-grow
-              placeholder="也可以自己写：偏好、禁忌、灵感碎片或选项之外的方向。"
-            />
           </div>
-        </div>
+
+          <div v-if="draft.questions.length" class="space-y-3 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
+            <h4 class="text-xs font-semibold text-ink-muted">关键问题</h4>
+            <div
+              v-for="(question, index) in draft.questions"
+              :key="question.id"
+              class="space-y-2"
+            >
+              <div class="border-l-2 border-brand-500/40 bg-surface pl-3 pr-2 py-2 rounded-r-lg">
+                <p class="text-sm font-medium text-ink-secondary">
+                  <span class="text-brand-300">Q{{ index + 1 }}.</span> {{ question.question }}
+                </p>
+                <p v-if="question.hint" class="mt-1 text-xs text-ink-muted">
+                  {{ question.hint }}
+                </p>
+              </div>
+              <div v-if="question.options.length" class="flex flex-wrap gap-2">
+                <button
+                  v-for="option in question.options"
+                  :key="option"
+                  type="button"
+                  class="max-w-full whitespace-normal break-words rounded-full px-3 py-1.5 text-left text-xs leading-relaxed ring-1 transition"
+                  :class="isDraftOptionSelected(question, option)
+                    ? 'bg-brand-500/20 text-brand-100 ring-brand-400/70'
+                    : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-brand-400/40'"
+                  @click="selectDraftOption(question, option)"
+                >
+                  {{ option }}
+                </button>
+                <button
+                  type="button"
+                  class="max-w-full whitespace-normal break-words rounded-full px-3 py-1.5 text-left text-xs leading-relaxed ring-1 transition"
+                  :class="isCustomDraftAnswer(question)
+                    ? 'bg-accent-500/15 text-accent-200 ring-accent-300/60'
+                    : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-accent-300/40'"
+                  @click="useCustomDraftAnswer(question)"
+                >
+                  其他
+                </button>
+              </div>
+              <AppTextarea
+                v-model="draft.answers[question.id]"
+                :rows="2"
+                auto-grow
+                placeholder="也可以自己写：偏好、禁忌、灵感碎片或选项之外的方向。"
+              />
+            </div>
+            <div class="flex justify-end pt-1">
+              <AppButton
+                size="sm"
+                variant="gradient"
+                :loading="draft.loading"
+                :disabled="draft.asking || draft.loading"
+                @click="draftWithAi"
+              >
+                按回答生成并填入表单
+              </AppButton>
+            </div>
+          </div>
 
         <div v-if="draft.error" class="flex items-start gap-2 rounded-md border border-danger/20 bg-danger-soft p-3 text-xs text-danger-strong">
           <svg class="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -593,7 +623,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="space-y-3">
                 <ImageGenerateBox
-                  v-if="session.isAdmin"
+                  v-if="canGenerateImage"
                   title="生成人物图"
                   description="根据当前表单里的外貌、性格、场景生成角色图。新角色会在保存时写入头像；编辑已有角色会生成后立即写入。"
                   :prompt="characterImagePrompt"
@@ -631,12 +661,22 @@ onBeforeUnmount(() => {
             <AppFormField label="开场白" hint="角色发出的第一条消息。">
               <AppTextarea v-model="form.first_mes" :rows="5" auto-grow />
             </AppFormField>
-            <AppFormField label="示例对话" hint="给模型示范这个角色的说话方式。">
-              <AppTextarea v-model="form.mes_example" :rows="5" auto-grow />
-            </AppFormField>
-            <AppFormField label="备用开场白" hint="一行一个,可在聊天中切换。">
-              <AppTextarea v-model="form.alternate_greetings" :rows="4" auto-grow />
-            </AppFormField>
+            <details
+              :open="isEdit || isAdvancedCreate || Boolean(form.mes_example || form.alternate_greetings)"
+              class="rounded-xl border border-border-subtle bg-surface-sunken/35 px-3.5 py-2.5"
+            >
+              <summary class="cursor-pointer text-xs font-medium text-ink-secondary">
+                更多对话样本（示例对话与备用开场白，可选）
+              </summary>
+              <div class="mt-3 space-y-4">
+                <AppFormField label="示例对话" hint="给模型示范这个角色的说话方式。">
+                  <AppTextarea v-model="form.mes_example" :rows="5" auto-grow />
+                </AppFormField>
+                <AppFormField label="备用开场白" hint="一行一个,可在聊天中切换。">
+                  <AppTextarea v-model="form.alternate_greetings" :rows="4" auto-grow />
+                </AppFormField>
+              </div>
+            </details>
           </div>
         </AppCard>
 
@@ -666,7 +706,7 @@ onBeforeUnmount(() => {
             <AppFormField label="后历史指令" hint="每次生成前追加在历史记录之后的额外指令。" class="md:col-span-2">
               <AppTextarea v-model="form.post_history_instructions" :rows="3" auto-grow />
             </AppFormField>
-            <AppFormField label="创作者备注" hint="仅创作者可见的备注，不会进入模型上下文。" class="md:col-span-2">
+            <AppFormField label="创作者备注" hint="将在角色详情页作为「作者说明」公开展示，不会进入对话模型上下文。" class="md:col-span-2">
               <AppTextarea v-model="form.creator_notes" :rows="4" auto-grow />
             </AppFormField>
           </div>
@@ -677,7 +717,7 @@ onBeforeUnmount(() => {
           <div class="space-y-4">
             <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p class="text-sm font-medium text-ink-secondary">用当前表单 + 选定 Profile 做一次单轮试跑。</p>
+                <p class="text-sm font-medium text-ink-secondary">用当前表单 + 选定模型做一次单轮试跑。</p>
                 <p class="text-xs text-ink-muted">试聊结果仅用于预览，不会保存到任何聊天记录。</p>
               </div>
               <AppButton size="sm" variant="gradient" :loading="test.loading" @click="runTest">
@@ -685,7 +725,7 @@ onBeforeUnmount(() => {
               </AppButton>
             </div>
             <div class="grid gap-3 md:grid-cols-2">
-              <AppFormField label="使用 Profile">
+              <AppFormField label="测试模型">
                 <AppSelect v-model="test.profileId">
                   <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
                     {{ p.name }} · {{ p.model }}

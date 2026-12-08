@@ -70,7 +70,7 @@ export const usePersonasStore = defineStore('personas', () => {
   function createPersona(): Persona {
     const p: Persona = {
       id: generateId(),
-      name: '新 Persona',
+      name: '新身份',
       description: '',
     }
     personas.value.push(p)

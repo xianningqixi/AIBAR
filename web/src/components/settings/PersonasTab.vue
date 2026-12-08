@@ -65,7 +65,7 @@ onMounted(async () => {
             {{ p.description || '无描述' }}
           </div>
         </button>
-        <AppEmpty v-if="!personas.personas.length" icon="chat" title="暂无 Persona" description="点击上方新建，或创建后在这里选择。">
+        <AppEmpty v-if="!personas.personas.length" icon="chat" title="暂无玩家身份" description="点击上方新建自定义身份；未创建时默认使用你的账号昵称参与对话。">
           <template #actions>
             <AppButton size="sm" @click="addPersona">新建身份</AppButton>
           </template>
@@ -76,8 +76,8 @@ onMounted(async () => {
     <AppCard v-if="selectedPersona" padding="md" class="space-y-4">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 class="text-sm font-semibold text-ink-primary">Persona 详情</h2>
-          <p class="text-xs text-ink-muted mt-1">Persona 代表你的角色，生成时作为 user_name 使用。</p>
+          <h2 class="text-sm font-semibold text-ink-primary">身份详情</h2>
+          <p class="text-xs text-ink-muted mt-1">代表你在故事中的身份称呼与背景，生成回复时会自动带入对话。</p>
         </div>
         <div class="flex items-center gap-2">
           <label class="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer">
