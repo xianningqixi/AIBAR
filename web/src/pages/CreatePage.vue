@@ -7,6 +7,7 @@ import { useStoriesStore } from '@/stores/stories'
 import type { Character, StoryCard } from '@/api/types'
 import { getCharacterBrowseSummary, storyThumbnail } from '@/lib/characterMeta'
 import AppButton from '@/components/ui/AppButton.vue'
+import AppInput from '@/components/ui/AppInput.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
 
 type CreateMode = 'simple' | 'advanced'
@@ -97,6 +98,16 @@ const activePlan = computed(() => {
 })
 
 const starting = ref(false)
+const quickImportUrl = ref('')
+
+function jumpToOneClickImport() {
+  const url = quickImportUrl.value.trim()
+  if (!url) {
+    void router.push('/import/script')
+    return
+  }
+  void router.push({ path: '/import/script', query: { url, auto: '1' } })
+}
 
 async function createTarget() {
   if (activeKind.value === 'story' && !chars.characters.length) {
@@ -205,17 +216,24 @@ onMounted(async () => {
           </div>
         </section>
 
-        <!-- 外部互动剧本迁移快捷入口（AI 风月等） -->
-        <section class="flex flex-col gap-4 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div class="min-w-0 space-y-1">
-            <p class="text-sm font-semibold text-ink-primary">从 AI 风月等外部应用搬运互动剧本</p>
+        <!-- 外部互动剧本一键自动搬运入口 -->
+        <section class="space-y-3 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-5">
+          <div class="space-y-1">
+            <p class="text-sm font-semibold text-ink-primary">输入风月卡片链接，一键自动搬运</p>
             <p class="text-xs leading-relaxed text-ink-secondary">
-              一键将多角色大厅与菜单应用拆解为「主持角色卡 + 世界书 + 提示词 MOD + 折叠大厅故事卡」，支持尺度切换、实时预览与一键开局。
+              粘贴卡片或榜单链接，由平台大模型自动完成拆解、生成世界书与 MOD 并直接入库。
             </p>
           </div>
-          <AppButton class="shrink-0" size="sm" variant="secondary" @click="router.push('/import/script')">
-            打开剧本搬运工坊 →
-          </AppButton>
+          <form class="flex flex-col gap-2.5 sm:flex-row" @submit.prevent="jumpToOneClickImport">
+            <AppInput
+              v-model="quickImportUrl"
+              class="min-w-0 flex-1"
+              placeholder="粘贴 https://aifuck.cc/zh/explore/apps/... 链接"
+            />
+            <AppButton type="submit" class="shrink-0" variant="gradient">
+              {{ quickImportUrl.trim() ? '一键自动搬运' : '进入一键搬运页 →' }}
+            </AppButton>
+          </form>
         </section>
 
         <section class="space-y-5">
