@@ -35,7 +35,6 @@ import { useCommunityCatalogStore } from '@/stores/communityCatalog'
 import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { useModsStore } from '@/stores/mods'
 import { usePersonasStore } from '@/stores/personas'
-import { useSessionStore } from '@/stores/session'
 import { useStoriesStore } from '@/stores/stories'
 import { useUiStore } from '@/stores/ui'
 import { useWorldInfoStore } from '@/stores/worldInfo'
@@ -53,7 +52,6 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 
 const route = useRoute()
 const router = useRouter()
-const session = useSessionStore()
 const ui = useUiStore()
 const models = useModelProfilesStore()
 const charsStore = useCharactersStore()
@@ -207,7 +205,7 @@ async function generateAndInstallAutomatically(
   coverDataUrl = '',
 ): Promise<{ generatedDraft: EditableScriptBundleDraft; saved: ScriptBundleInstallResult }> {
   const profile = ensureModelReady()
-  const shouldPublishPublic = Boolean(session.isAdmin && autoPublishPublic.value)
+  const shouldPublishPublic = Boolean(autoPublishPublic.value)
 
   stage.value = 'generating'
   stageMessage.value = `正在使用平台大模型（${profile.name}）自动生成主持角色卡、世界书、MOD 与折叠大厅…`
@@ -273,7 +271,7 @@ async function startOneClickImport() {
       const { generatedDraft, saved } = await generateAndInstallAutomatically(material, '')
       draft.value = generatedDraft
       installResult.value = saved
-      await refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic.value))
+      await refreshStoresAfterInstall(Boolean(autoPublishPublic.value))
       stage.value = 'done'
       stageMessage.value = '自动搬运已完成！'
       ui.addToast('已由平台大模型自动拆解并完成落库', 'success')
@@ -332,7 +330,7 @@ async function startOneClickImport() {
     const { generatedDraft, saved } = await generateAndInstallAutomatically(material, fetched.coverDataUrl)
     draft.value = generatedDraft
     installResult.value = saved
-    await refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic.value))
+    await refreshStoresAfterInstall(Boolean(autoPublishPublic.value))
     stage.value = 'done'
     stageMessage.value = '自动搬运已完成！'
     ui.addToast('卡片已自动拆解并完成落库', 'success')
@@ -371,7 +369,7 @@ async function runPasteFallbackAutoComplete() {
     installResult.value = saved
     showPasteFallback.value = false
     pastedPageText.value = ''
-    await refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic.value))
+    await refreshStoresAfterInstall(Boolean(autoPublishPublic.value))
     stage.value = 'done'
     stageMessage.value = '自动搬运已完成！'
     ui.addToast('已自动完成剧本生成与落库', 'success')
@@ -399,7 +397,7 @@ async function runQuickDemoAutoImport() {
     const { generatedDraft, saved } = await generateAndInstallAutomatically(sample, '')
     draft.value = generatedDraft
     installResult.value = saved
-    await refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic.value))
+    await refreshStoresAfterInstall(Boolean(autoPublishPublic.value))
     stage.value = 'done'
     stageMessage.value = '自动搬运已完成！'
     ui.addToast('演示剧本已由平台大模型自动拆解并落库', 'success')
@@ -441,7 +439,7 @@ async function importSingleRankingRow(row: RankingRowState) {
 
     row.statusText = '大模型生成并落库中…'
     const profile = ensureModelReady()
-    const shouldPublishPublic = Boolean(session.isAdmin && autoPublishPublic.value)
+    const shouldPublishPublic = Boolean(autoPublishPublic.value)
     const llmPayload = buildScriptMigrationPayload(profile, material, {
       structureMode: structureMode.value,
       contentTone: contentTone.value,
@@ -492,7 +490,7 @@ async function runSelectedRankingAutoImport() {
     for (const row of targets) {
       await importSingleRankingRow(row)
     }
-    await refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic.value))
+    await refreshStoresAfterInstall(Boolean(autoPublishPublic.value))
     ui.addToast(`已完成 ${targets.length} 张榜单卡片的自动搬运`, 'success')
   } finally {
     rankingQueueRunning.value = false
@@ -539,7 +537,7 @@ async function saveAdvancedTweaks() {
   if (!draft.value.storyTitle.trim() || savingTweak.value) return
   savingTweak.value = true
   try {
-    const shouldPublishPublic = Boolean(session.isAdmin && autoPublishPublic.value)
+    const shouldPublishPublic = Boolean(autoPublishPublic.value)
     const payload = buildInstallInputFromDraft(draft.value, {
       hostMode: 'create',
       coverDataUrl: activeCoverDataUrl.value || undefined,
@@ -574,7 +572,7 @@ function parseBatchBundles(raw: string): ScriptBundleInstallInput[] {
 }
 
 async function runBatchInstall() {
-  if (!session.isAdmin || batchRunning.value || !batchJsonInput.value.trim()) return
+  if (batchRunning.value || !batchJsonInput.value.trim()) return
   batchError.value = ''
   batchDone.value = false
   let bundles: ScriptBundleInstallInput[]
@@ -633,7 +631,7 @@ onMounted(async () => {
           一键体验样例自动搬运
         </AppButton>
         <AppButton
-          v-if="session.isAdmin && route.query.mode === 'batch'"
+          v-if="route.query.mode === 'batch'"
           size="sm"
           variant="secondary"
           @click="showBatchPanel = !showBatchPanel"
@@ -685,7 +683,7 @@ onMounted(async () => {
 
             <AppSegmentedControl v-model="contentTone" size="sm" :options="toneOptions" aria-label="生成尺度" />
 
-            <AppCheckbox v-if="session.isAdmin" v-model="autoPublishPublic">
+            <AppCheckbox v-model="autoPublishPublic">
               自动上架到公共社区
             </AppCheckbox>
           </div>
@@ -813,7 +811,7 @@ onMounted(async () => {
                 size="sm"
                 variant="secondary"
                 :disabled="rankingQueueRunning"
-                @click="importSingleRankingRow(row).then(() => refreshStoresAfterInstall(Boolean(session.isAdmin && autoPublishPublic)))"
+                @click="importSingleRankingRow(row).then(() => refreshStoresAfterInstall(Boolean(autoPublishPublic)))"
               >
                 单张搬运
               </AppButton>
@@ -984,7 +982,7 @@ onMounted(async () => {
       </AppCard>
 
       <!-- 本机浏览器同步控制台 Worker 专用批量投递口（仅在 ?mode=batch 时展开，平时隐藏保持界面极简） -->
-      <AppCard v-if="session.isAdmin && showBatchPanel" padding="lg" class="space-y-4">
+      <AppCard v-if="showBatchPanel" padding="lg" class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="text-sm font-semibold text-ink-primary">本地同步控制台批量 JSON 投递口</h2>
           <AppCheckbox v-model="batchPublishPublic">同时发布公共社区</AppCheckbox>

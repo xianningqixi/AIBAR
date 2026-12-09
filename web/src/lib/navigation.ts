@@ -1,7 +1,7 @@
 /** 桌面与移动端使用相同归属，详情和编辑页也能高亮正确入口。 */
 const sections: Record<string, string[]> = {
   browse: ['browse', 'characterDetail', 'chat'],
-  create: ['create', 'characterNew', 'characterEdit', 'storyNew', 'storyEdit', 'storyDetail'],
+  create: ['create', 'scriptMigration', 'characterNew', 'characterEdit', 'storyNew', 'storyEdit', 'storyDetail'],
   hub: ['communityHub', 'communityWork', 'publish', 'webApp'],
   library: ['characters', 'stories', 'worlds', 'mods'],
   account: ['account', 'settings', 'admin'],

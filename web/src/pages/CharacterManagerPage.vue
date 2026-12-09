@@ -318,6 +318,7 @@ onBeforeUnmount(() => {
 
     <AppPageHeader title="角色库" :subtitle="`${chars.characters.length} 个私人角色`" back-to="/browse" mobile-only-back mobile-actions-below width="page">
       <template #actions>
+        <AppButton variant="secondary" size="sm" @click="router.push('/import/script')">链接搬运</AppButton>
         <AppButton variant="secondary" size="sm" :disabled="importing" @click="importCards">
           {{ importing ? `导入 ${importProgress.done}/${importProgress.total}` : '本地导入' }}
         </AppButton>

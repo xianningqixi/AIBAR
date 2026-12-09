@@ -618,6 +618,9 @@ onMounted(() => { void loadBrowseData() })
             <p class="mt-1 text-sm leading-5 text-ink-secondary">遇见一个角色，开启一段属于你的故事。</p>
           </div>
           <div class="hidden items-center gap-2 md:flex">
+            <AppButton variant="secondary" @click="router.push('/import/script')">
+              一键搬运卡片
+            </AppButton>
             <AppButton variant="secondary" @click="router.push('/hub')">
               逛社区找卡
             </AppButton>
@@ -637,8 +640,9 @@ onMounted(() => { void loadBrowseData() })
             <p class="text-sm font-semibold text-ink-primary">刚来到 AIBAR？去社区广场挑选现成的角色与故事开局</p>
             <p class="mt-0.5 text-xs text-ink-secondary">这里展示的是你的私人角色目录；社区中的角色卡点击「开始聊天」即可一键复制进你的私人空间。</p>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex shrink-0 flex-wrap items-center gap-2">
             <AppButton size="sm" variant="gradient" @click="router.push('/hub')">浏览社区作品 →</AppButton>
+            <AppButton size="sm" variant="secondary" @click="router.push('/import/script')">链接一键搬运</AppButton>
             <AppButton size="sm" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
           </div>
         </section>
