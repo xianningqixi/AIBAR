@@ -50,7 +50,7 @@ beforeEach(() => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore()
-  session.user = { handle: 'admin', name: 'Admin', admin: true } as ReturnType<typeof useSessionStore>['user']
+  session.user = { handle: 'member', name: '普通用户', admin: false } as ReturnType<typeof useSessionStore>['user']
   const models = useModelProfilesStore()
   vi.spyOn(models, 'load').mockResolvedValue()
   models.profiles = [
