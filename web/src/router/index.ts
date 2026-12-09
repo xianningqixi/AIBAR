@@ -73,6 +73,11 @@ const router = createRouter({
       component: () => import('@/pages/CharacterManagerPage.vue'),
     },
     {
+      path: '/stories',
+      name: 'stories',
+      component: () => import('@/pages/StoriesManagerPage.vue'),
+    },
+    {
       path: '/character/new',
       name: 'characterNew',
       component: () => import('@/pages/CharacterEditorPage.vue'),

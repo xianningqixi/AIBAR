@@ -42,6 +42,27 @@ export function resetCsrfToken(): void {
   csrfBootPromise = null
 }
 
+const BARE_ENGLISH_HTTP_STATUS = new Set([
+  'bad request',
+  'unauthorized',
+  'forbidden',
+  'not found',
+  'payload too large',
+  'too many requests',
+  'internal server error',
+  'bad gateway',
+  'service unavailable',
+  'gateway timeout',
+])
+
+function isUnfriendlyRawBody(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (/^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) return true
+  if (BARE_ENGLISH_HTTP_STATUS.has(trimmed.toLowerCase())) return true
+  return false
+}
+
 function apiErrorBodyMessage(body: string, fallback: string): string {
   try {
     const parsed: unknown = JSON.parse(body)
@@ -56,7 +77,7 @@ function apiErrorBodyMessage(body: string, fallback: string): string {
     }
     if (typeof envelope.message === 'string' && envelope.message) return envelope.message
   } catch {
-    if (body.trim()) return body.trim()
+    if (!isUnfriendlyRawBody(body)) return body.trim()
   }
   return fallback
 }
@@ -92,6 +113,23 @@ function isLikelyCsrfFailure(body: string): boolean {
   return /csrf/i.test(trimmed)
 }
 
+let unauthorizedHandler: ((status: number, url: string, body: string) => void) | null = null
+
+export function setUnauthorizedHandler(
+  handler: ((status: number, url: string, body: string) => void) | null,
+): void {
+  unauthorizedHandler = handler
+}
+
+function isLikelySessionExpired(status: number, url: string, body: string): boolean {
+  if (/^\/api\/(?:users\/login|aibar\/public\/)/.test(url)) return false
+  if (status === 401) return true
+  if (status === 403 && /unauthorized|not authenticated|login required|未登录/i.test(body)) {
+    return true
+  }
+  return false
+}
+
 // 仅当 403 明确属于 CSRF token 失效或并发会话轮换时才重新引导并重试一次，避免普通未登录/无权限 403 造成双倍请求
 async function doFetch(url: string, init: RequestInit, allowCsrfRetry = true): Promise<Response> {
   if (!csrfToken) await bootCsrf()
@@ -105,6 +143,9 @@ async function doFetch(url: string, init: RequestInit, allowCsrfRetry = true): P
   const body = await r.text()
   const alreadyRefreshed = csrfGeneration !== usedGeneration || (!!csrfToken && csrfToken !== usedToken)
   if (r.status !== 403 || !allowCsrfRetry || (!alreadyRefreshed && !isLikelyCsrfFailure(body))) {
+    if (isLikelySessionExpired(r.status, url, body)) {
+      unauthorizedHandler?.(r.status, url, body)
+    }
     throw new ApiError(r.status, body)
   }
 
@@ -136,8 +177,13 @@ function postJson(
 }
 
 async function parseByContentType<T>(r: Response): Promise<T> {
-  const ct = r.headers.get('content-type') || ''
-  return ct.includes('json') ? r.json() : ((await r.text()) as T)
+  const ct = (r.headers.get('content-type') || '').toLowerCase()
+  if (ct.includes('json')) return r.json()
+  const text = await r.text()
+  if (ct.includes('text/html') || /^<!doctype\s+html/i.test(text.trim())) {
+    throw new ApiError(502, JSON.stringify({ error: '服务网关返回了非预期页面，请刷新或稍后重试' }))
+  }
+  return text as T
 }
 
 export async function apiPost<T = unknown>(

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed, inject, useAttrs, useId, type ComputedRef } from 'vue'
+
 defineOptions({ inheritAttrs: false })
 defineProps<{
   modelValue: string | number
@@ -15,6 +17,11 @@ defineProps<{
 defineEmits<{
   'update:modelValue': [value: string]
 }>()
+
+const attrs = useAttrs()
+const injectedId = inject<ComputedRef<string> | undefined>('aibar-form-field-id', undefined)
+const fallbackId = useId()
+const resolvedId = computed(() => (attrs.id as string | undefined) || injectedId?.value || fallbackId)
 </script>
 
 <template>
@@ -24,6 +31,8 @@ defineEmits<{
     </span>
     <input
       v-bind="{ ...$attrs, class: undefined }"
+      :id="resolvedId"
+      :name="($attrs.name as string | undefined) || resolvedId"
       :type="type || 'text'"
       :value="modelValue"
       :placeholder="placeholder"

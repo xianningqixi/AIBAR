@@ -32,36 +32,81 @@ if [[ ! -f "$st_dir/config.yaml" ]]; then
     cp "$st_dir/default/config.yaml" "$st_dir/config.yaml"
 fi
 
-# 4. 端口对齐：AIBAR dev 代理（web/.env.development 的 VITE_ST_BACKEND）默认指向 8001，
-#    而 ST 默认 config 是 8000。把 8000 幂等改成 8001；已经是 8001 则跳过。
-if grep -qE '^port: 8000$' "$st_dir/config.yaml"; then
-    echo "==> 把 config.yaml 的 port: 8000 改为 8001"
-    # 用临时文件而非 sed -i，避免 GNU/BSD sed 的 -i 语法差异
-    tmp_config="$(mktemp)"
-    sed 's/^port: 8000$/port: 8001/' "$st_dir/config.yaml" > "$tmp_config"
-    mv "$tmp_config" "$st_dir/config.yaml"
+# 4. 关键开发配置对齐：
+#    - port: 8001（对齐 web/.env.development 的 VITE_ST_BACKEND）
+#    - enableUserAccounts: true（否则所有 /api/aibar/* 路由均会返回 503）
+#    - browserLaunch.enabled: false（避免自动弹出 :8001 原生 ST 页面与 :5173 跨源冲突）
+node - "$st_dir/config.yaml" <<'EOF'
+const fs = require('node:fs');
+const configPath = process.argv[2];
+let text = fs.readFileSync(configPath, 'utf8');
+let changed = false;
+
+if (/^port:\s*8000\s*$/m.test(text)) {
+  text = text.replace(/^port:\s*8000\s*$/m, 'port: 8001');
+  changed = true;
+}
+if (/^enableUserAccounts:\s*false\s*$/m.test(text)) {
+  text = text.replace(/^enableUserAccounts:\s*false\s*$/m, 'enableUserAccounts: true');
+  changed = true;
+}
+if (/browserLaunch:\r?\n(\s+)enabled:\s*true/m.test(text)) {
+  text = text.replace(/browserLaunch:\r?\n(\s+)enabled:\s*true/m, 'browserLaunch:\n$1enabled: false');
+  changed = true;
+}
+
+if (changed) {
+  fs.writeFileSync(configPath, text, 'utf8');
+  console.log('==> 已自动校准 SillyTavern/config.yaml (port: 8001, enableUserAccounts: true, browserLaunch.enabled: false)');
+}
+EOF
+
+# 5. 若本地已存在 .vendor 前端卡兼容运行时（TavernHelper / Prompt-Template），幂等注入 /st-compat/ 第三方扩展目录
+if [[ -d "$repo_root/.vendor/tavern-helper" && -x "$repo_root/scripts/install-tavern-helper.sh" ]]; then
+    "$repo_root/scripts/install-tavern-helper.sh" "$repo_root/.vendor/tavern-helper" "$st_dir/public/scripts/extensions/third-party/JS-Slash-Runner" >/dev/null 2>&1 || true
+fi
+if [[ -d "$repo_root/.vendor/prompt-template" && -x "$repo_root/scripts/install-prompt-template.sh" ]]; then
+    "$repo_root/scripts/install-prompt-template.sh" "$repo_root/.vendor/prompt-template" "$st_dir/public/scripts/extensions/third-party/ST-Prompt-Template" >/dev/null 2>&1 || true
 fi
 
-# 5. 前端依赖
+# 6. 前端依赖
 if [[ ! -d "$web_dir/node_modules" ]]; then
     echo "==> 安装 web 依赖"
     (cd "$web_dir" && npm install)
 fi
 
-# 6. 启动：ST 放后台（日志重定向到 /tmp，不污染仓库工作区），
-#    Vite 占前台以便直接看到编译输出；Ctrl-C 时 trap 负责清理后台 ST 进程。
+# 7. 启动：ST 放后台（日志重定向到 /tmp，不污染仓库工作区），并等待 :8001 就绪后再起 Vite
 st_log="/tmp/aibar-sillytavern-dev.log"
 echo "==> 启动 SillyTavern（后台，日志：$st_log）"
-(cd "$st_dir" && exec npm start) >"$st_log" 2>&1 &
+(cd "$st_dir" && exec node server.js) >"$st_log" 2>&1 &
 st_pid=$!
 
 cleanup() {
-    # kill 整个后台任务；进程可能已自行退出，所以容忍失败
     kill "$st_pid" 2>/dev/null || true
     wait "$st_pid" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
-echo "==> 启动 AIBAR 前端 dev server（前台，Ctrl-C 同时停止前后端）"
+echo "==> 等待 SillyTavern (:8001) 就绪..."
+ready=0
+for _ in $(seq 1 120); do
+    if ! kill -0 "$st_pid" 2>/dev/null; then
+        echo "SillyTavern 启动异常退出，最后 30 行日志：" >&2
+        tail -n 30 "$st_log" >&2 || true
+        exit 1
+    fi
+    if curl -fsS "http://127.0.0.1:8001/api/aibar/public/bootstrap" >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    sleep 0.5
+done
+if [[ "$ready" -ne 1 ]]; then
+    echo "等待 SillyTavern 就绪超时（60s），请检查日志：$st_log" >&2
+    tail -n 30 "$st_log" >&2 || true
+    exit 1
+fi
+
+echo "==> SillyTavern 已就绪，启动 AIBAR 前端 dev server（http://localhost:5173）"
 cd "$web_dir"
 npm run dev

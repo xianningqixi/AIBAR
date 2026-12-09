@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { ApiError, apiPost, bootCsrf, resetCsrfToken, setCsrfToken } from '@/api/client'
+import { ApiError, apiPost, bootCsrf, resetCsrfToken, setCsrfToken, setUnauthorizedHandler } from '@/api/client'
 import {
   bootstrapSession,
   getCurrentUser,
@@ -53,7 +53,7 @@ export const useSessionStore = defineStore('session', () => {
       online.value = true
     } catch (error) {
       if (!isCurrentSession(epoch)) return
-      if (error instanceof ApiError && error.status === 403) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         clearAuthenticatedState(previousHandle)
         online.value = true
         return
@@ -172,7 +172,7 @@ export const useSessionStore = defineStore('session', () => {
         if (!isCurrentSession(epoch) || requestId !== pingRequestId) return
         if (error instanceof ApiError) {
           online.value = true
-          if (error.status === 403) {
+          if (error.status === 401 || error.status === 403) {
             const previousHandle = user.value?.handle || ''
             clearAuthenticatedState(previousHandle)
             useUiStore().addToast('登录已过期，请重新登录', 'warning', 6000)
@@ -191,6 +191,13 @@ export const useSessionStore = defineStore('session', () => {
       pingTimer = null
     }
   }
+
+  setUnauthorizedHandler(() => {
+    if (!user.value) return
+    const previousHandle = user.value.handle
+    clearAuthenticatedState(previousHandle)
+    useUiStore().addToast('登录已过期，请重新登录', 'warning', 6000)
+  })
 
   return {
     csrfToken,

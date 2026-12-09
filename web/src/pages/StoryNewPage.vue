@@ -9,9 +9,11 @@ import { useImageGenStore } from '@/stores/imageGen'
 import { useStoriesStore } from '@/stores/stories'
 import { useWorldInfoStore } from '@/stores/worldInfo'
 import { getStory, saveStory } from '@/api/stories'
+import { uploadLocalImageAsset } from '@/api/imageGen'
 import { getApiErrorMessage } from '@/api/client'
 import { confirmDialog } from '@/composables/useDialog'
 import { parseTags } from '@/lib/format'
+import { characterCover } from '@/lib/characterMeta'
 import type { Character, ImageAsset, StoryCard } from '@/api/types'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
@@ -62,7 +64,9 @@ const world = ref('')
 const systemAppend = ref('')
 const coverImage = ref('')
 const coverAssetId = ref('')
+const uploadingCover = ref(false)
 const coverInput = ref<HTMLInputElement | null>(null)
+const canGenerateImage = computed(() => session.isAdmin || Boolean(imageGen.sharedConfig?.enabled))
 const modelProfileId = ref('')
 const modIds = ref<string[]>([])
 const worldInfoStore = useWorldInfoStore()
@@ -210,7 +214,8 @@ function markStorySaved() {
 }
 onBeforeRouteLeave(async () => {
   // 新建页初始快照在 onMounted 里补齐默认角色后建立
-  if (!savedSnapshot || editableSnapshot() === savedSnapshot) return true
+  const draftDirty = !isEdit.value && (Boolean(draft.idea.trim()) || draft.questions.length > 0)
+  if ((!savedSnapshot || editableSnapshot() === savedSnapshot) && !draftDirty) return true
   return confirmDialog({ title: '离开页面？', message: '有未保存的修改，确定离开吗？AI 生成的草稿也会一并丢失。' })
 })
 
@@ -246,6 +251,8 @@ const { loading: submitting, run: saveHandler } = useAsyncAction(async () => {
   }
   const story = await saveStory(payload)
   storiesStore.invalidate()
+  draft.idea = ''
+  draft.questions = []
   markStorySaved()
   ui.addToast(isEdit.value ? '故事卡已更新' : '故事卡已保存', 'success')
   router.push(`/story/${encodeURIComponent(story.id)}`)
@@ -260,7 +267,7 @@ onMounted(async () => {
     chars.characters.length ? Promise.resolve() : chars.load(),
     mods.load(),
     models.loadSecrets(),
-    session.isAdmin ? imageGen.load() : Promise.resolve(),
+    imageGen.load().catch(() => undefined),
     worldInfoStore.load().catch(() => undefined),
   ])
   draft.profileId = defaultDraftProfileId()
@@ -270,12 +277,12 @@ onMounted(async () => {
         throw loadedStory.__loadError
       }
       if (loadedStory) {
-        await chars.ensureFullCharacter(loadedStory.characterAvatar)
+        selectedCharacter.value = await chars.ensureFullCharacter(loadedStory.characterAvatar).catch(() => null)
         fillFromStory(loadedStory)
       }
     } catch (e: unknown) {
       ui.addToast(`加载故事失败：${getApiErrorMessage(e)}`, 'error')
-      router.push('/browse?tab=stories')
+      router.push('/stories')
     } finally {
       loadingStory.value = false
     }
@@ -318,10 +325,23 @@ function onCoverFileSelected(event: Event) {
     return
   }
   const reader = new FileReader()
-  reader.onload = () => {
-    const dataUrl = reader.result as string
-    coverImage.value = dataUrl
-    coverAssetId.value = ''
+  reader.onload = async () => {
+    const dataUrl = String(reader.result || '')
+    if (!dataUrl) return
+    uploadingCover.value = true
+    try {
+      const asset = await uploadLocalImageAsset(dataUrl, {
+        contextType: 'story',
+        contextId: storyImageContextId.value,
+      })
+      coverImage.value = asset.url
+      coverAssetId.value = asset.id
+      ui.addToast('封面已上传', 'success')
+    } catch (error: unknown) {
+      ui.addToast(`封面上传失败：${getApiErrorMessage(error)}`, 'error')
+    } finally {
+      uploadingCover.value = false
+    }
   }
   reader.readAsDataURL(file)
   target.value = ''
@@ -332,7 +352,7 @@ function inheritCharacterCover() {
     ui.addToast('所选角色没有头像', 'warning')
     return
   }
-  coverImage.value = `/characters/${encodeURIComponent(selectedCharacter.value.avatar)}`
+  coverImage.value = characterCover(selectedCharacter.value.avatar, 'cover', selectedCharacter.value.content_hash)
   coverAssetId.value = ''
 }
 </script>
@@ -367,6 +387,37 @@ function inheritCharacterCover() {
         </div>
       </section>
 
+      <AppCard collapsible title="绑定角色" :default-open="true">
+        <template #summary>选择这张故事卡所属的角色（AI 快速起草也会自动读取该角色设定）</template>
+        <div class="space-y-3">
+          <AppFormField label="选择角色" required>
+            <AppSelect v-model="characterAvatar" :disabled="isEdit && Boolean(selectedCharacter)">
+              <option value="" disabled>请选择…</option>
+              <option v-for="c in chars.characters" :key="c.avatar" :value="c.avatar">
+                {{ c.name }}
+              </option>
+            </AppSelect>
+            <p v-if="isEdit && selectedCharacter" class="mt-1 text-[11px] text-ink-muted">编辑模式下已绑定角色默认固定。</p>
+            <p v-else-if="isEdit && !selectedCharacter" class="mt-1 text-[11px] text-warning-strong">原绑定角色已不存在，请重新选择一个本地角色以恢复此故事卡。</p>
+          </AppFormField>
+
+          <div v-if="selectedCharacter" class="flex items-center gap-3 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
+            <img
+              v-if="selectedCharacter.avatar && selectedCharacter.avatar !== 'none'"
+              :src="characterCover(selectedCharacter.avatar, 'avatar', selectedCharacter.content_hash)"
+              class="h-12 w-12 rounded-lg object-cover ring-1 ring-border-subtle"
+              alt=""
+            />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold text-ink-primary">{{ selectedCharacter.name }}</p>
+              <p class="truncate text-xs text-ink-muted">
+                {{ selectedCharacter.description || selectedCharacter.data?.description || '无描述' }}
+              </p>
+            </div>
+          </div>
+        </div>
+      </AppCard>
+
       <AppCard
         v-if="!isEdit"
         padding="md"
@@ -376,7 +427,26 @@ function inheritCharacterCover() {
         :default-open="true"
       >
         <template #summary>基于所选角色生成标题、场景、玩家开场和 AI 开场</template>
-        <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="grid gap-4 md:grid-cols-[1fr_260px]">
+          <AppFormField label="故事想法">
+            <AppTextarea
+              v-model="draft.idea"
+              :rows="3"
+              auto-grow
+              placeholder="例如：雨夜调查旧剧院失踪案，角色知道舞台背后的真相但不愿直说。"
+            />
+          </AppFormField>
+          <AppFormField label="起草模型">
+            <AppSelect v-model="draft.profileId">
+              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
+                {{ p.name }} · {{ p.model }}
+              </option>
+            </AppSelect>
+          </AppFormField>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <p class="text-xs text-ink-muted">可直接生成故事初稿，或先让 AI 提出 3 个剧情问题再按偏好生成。</p>
           <div class="flex flex-wrap gap-2">
             <AppButton
               size="sm"
@@ -397,24 +467,6 @@ function inheritCharacterCover() {
               生成并填入
             </AppButton>
           </div>
-        </div>
-
-        <div class="grid gap-4 md:grid-cols-[1fr_260px]">
-          <AppFormField label="故事想法">
-            <AppTextarea
-              v-model="draft.idea"
-              :rows="3"
-              auto-grow
-              placeholder="例如：雨夜调查旧剧院失踪案，角色知道舞台背后的真相但不愿直说。"
-            />
-          </AppFormField>
-          <AppFormField label="使用 Profile">
-            <AppSelect v-model="draft.profileId">
-              <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
-                {{ p.name }} · {{ p.model }}
-              </option>
-            </AppSelect>
-          </AppFormField>
         </div>
 
         <div v-if="draft.questions.length" class="space-y-3 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
@@ -463,6 +515,17 @@ function inheritCharacterCover() {
               placeholder="也可以自己写：偏好、禁忌、灵感碎片或选项之外的方向。"
             />
           </div>
+          <div class="flex justify-end pt-1">
+            <AppButton
+              size="sm"
+              variant="gradient"
+              :loading="draft.loading"
+              :disabled="draft.asking || draft.loading || !selectedCharacter"
+              @click="draftWithAi"
+            >
+              按回答生成并填入表单
+            </AppButton>
+          </div>
         </div>
 
         <div v-if="draft.error" class="flex items-start gap-2 rounded-lg border border-danger/20 bg-danger-soft p-3 text-xs text-danger-strong">
@@ -474,32 +537,8 @@ function inheritCharacterCover() {
       </AppCard>
 
       <AppCard collapsible title="基本信息" :default-open="true">
-        <template #summary>选择角色、标题、简介、标签与封面</template>
+        <template #summary>标题、简介、标签与故事封面</template>
         <div class="space-y-4">
-          <AppFormField label="选择角色" required>
-            <AppSelect v-model="characterAvatar" :disabled="isEdit">
-              <option value="" disabled>请选择…</option>
-              <option v-for="c in chars.characters" :key="c.avatar" :value="c.avatar">
-                {{ c.name }}
-              </option>
-            </AppSelect>
-            <p v-if="isEdit" class="mt-1 text-[11px] text-ink-muted">编辑模式下角色不可更改。</p>
-          </AppFormField>
-
-          <div v-if="selectedCharacter" class="flex items-center gap-3 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
-            <img
-              v-if="selectedCharacter.avatar && selectedCharacter.avatar !== 'none'"
-              :src="`/thumbnail?type=avatar&file=${encodeURIComponent(selectedCharacter.avatar)}`"
-              class="h-12 w-12 rounded-lg object-cover ring-1 ring-border-subtle"
-            />
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-semibold text-ink-primary">{{ selectedCharacter.name }}</p>
-              <p class="truncate text-xs text-ink-muted">
-                {{ selectedCharacter.description || selectedCharacter.data?.description || '无描述' }}
-              </p>
-            </div>
-          </div>
-
           <AppFormField label="故事标题" required>
             <AppInput v-model="title" :placeholder="defaultTitle" />
           </AppFormField>
@@ -526,7 +565,7 @@ function inheritCharacterCover() {
             </div>
             <div class="space-y-3">
               <ImageGenerateBox
-                v-if="session.isAdmin"
+                v-if="canGenerateImage"
                 title="生成故事封面"
                 description="使用标题、简介、场景和绑定角色生成封面。生成后会随故事卡保存到本地。"
                 :prompt="storyImagePrompt"
@@ -545,8 +584,8 @@ function inheritCharacterCover() {
                     <AppButton size="sm" variant="secondary" :disabled="!selectedCharacter" @click="inheritCharacterCover">
                       继承角色头像
                     </AppButton>
-                    <AppButton size="sm" variant="secondary" @click="openCoverFilePicker">
-                      上传封面
+                    <AppButton size="sm" variant="secondary" :loading="uploadingCover" @click="openCoverFilePicker">
+                      {{ uploadingCover ? '上传中…' : '上传封面' }}
                     </AppButton>
                   </div>
                   <input
@@ -633,6 +672,13 @@ function inheritCharacterCover() {
       <p class="px-1 text-xs text-ink-muted">
         {{ isEdit ? '保存后修改立即生效，已从该模板创建的聊天记录不受影响。' : '故事卡是可复用模板。点击开始故事时才会创建新的 ST 聊天记录,同一个故事可以开多条不同存档。' }}
       </p>
+
+      <div class="flex items-center justify-end gap-3 pt-2">
+        <AppButton variant="ghost" @click="router.push(backTo)">取消</AppButton>
+        <AppButton variant="gradient" :loading="submitting" @click="saveHandler">
+          {{ isEdit ? '更新故事卡' : '保存故事卡' }}
+        </AppButton>
+      </div>
     </main>
   </div>
 </template>

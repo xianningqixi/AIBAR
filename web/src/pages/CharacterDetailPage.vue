@@ -5,13 +5,17 @@ import { useCharactersStore } from '@/stores/characters'
 import { useUiStore } from '@/stores/ui'
 import { useModsStore } from '@/stores/mods'
 import {
+  createCharacter,
   deleteCharacter,
+  editCharacterAvatar,
   exportCharacter,
   fetchCharacter,
   fetchCharacterChats,
   mergeAttributes,
 } from '@/api/characters'
 import { useStoriesStore } from '@/stores/stories'
+import { useRecentChatsStore } from '@/stores/recentChats'
+import { useChatFilesStore } from '@/stores/chatFiles'
 import { createChatFromCharacter, createChatFromStory } from '@/lib/storyStart'
 import { characterGreetings, saveStoryFromCharacterGreeting } from '@/lib/storyFromCharacter'
 import { formatDateTime, parseTags, stripJsonlName } from '@/lib/format'
@@ -89,7 +93,10 @@ function characterSubtitle(c: Character): string {
 async function loadData() {
   loading.value = true
   try {
-    await mods.load()
+    await Promise.all([
+      mods.load(),
+      models.load().catch(() => undefined),
+    ])
     character.value = await fetchCharacter(avatar.value)
     const [, chatResult] = await Promise.all([
       storiesStore.load(),
@@ -188,6 +195,7 @@ async function confirmCharacterStart(selection: CharacterStartSelection) {
   try {
     const fileName = await createChatFromCharacter(character.value, {
       modIds: startModIds.value,
+      profileId: models.activeProfileId || undefined,
       greeting: selection.greeting,
       greetingIndex: selection.greetingIndex,
       persona: selection.persona,
@@ -241,6 +249,10 @@ async function removeCharacter() {
   if (!await confirmDialog({ title: '删除角色', message: `删除「${character.value.name}」及其所有聊天记录？此操作不可撤销。`, danger: true, confirmText: '删除' })) return
   try {
     await deleteCharacter(character.value.avatar)
+    useRecentChatsStore().reset()
+    useChatFilesStore().reset()
+    storiesStore.invalidate()
+    ui.addToast('角色已删除', 'success')
     await chars.load()
     router.push('/characters')
   } catch (e: unknown) {
@@ -253,6 +265,7 @@ async function duplicateCharacter() {
   const newName = await promptDialog({ title: '副本角色名', defaultValue: `${character.value.name} 副本` })
   if (!newName?.trim()) return
   try {
+    const sourceAvatar = character.value.avatar
     const trimmed = newName.trim()
     const next = {
       ch_name: trimmed,
@@ -267,12 +280,19 @@ async function duplicateCharacter() {
       character_version: character.value.data?.character_version || '',
       system_prompt: character.value.data?.system_prompt || '',
       post_history_instructions: character.value.data?.post_history_instructions || '',
-      alternate_greetings: (character.value.data?.alternate_greetings || []).join('\n'),
+      alternate_greetings: character.value.data?.alternate_greetings || [],
       world: character.value.data?.world || '',
       json_data: character.value.json_data,
     }
-    const { createCharacter } = await import('@/api/characters')
     const result = await createCharacter(next)
+    if (typeof result === 'string' && sourceAvatar && sourceAvatar !== 'none') {
+      try {
+        const pngBlob = await exportCharacter(sourceAvatar, 'png')
+        await editCharacterAvatar(result, pngBlob, result)
+      } catch {
+        // Keep duplicated card even if source avatar stream fails
+      }
+    }
     ui.addToast('已创建副本', 'success')
     await chars.load()
     if (typeof result === 'string') {
@@ -300,7 +320,7 @@ async function quickTagEdit() {
 }
 
 function storyCover(story: StoryCard): string {
-  return characterCover(story.characterAvatar)
+  return story.coverImage || characterCover(story.characterAvatar, 'cover', character.value?.content_hash)
 }
 
 onMounted(loadData)
@@ -325,7 +345,7 @@ onMounted(loadData)
         <div
           v-if="character.avatar && character.avatar !== 'none'"
           class="absolute inset-0 bg-cover bg-center opacity-20 blur-2xl pointer-events-none"
-          :style="{ backgroundImage: `url(/characters/${encodeURIComponent(character.avatar)})` }"
+          :style="{ backgroundImage: `url(${characterCover(character.avatar, 'cover', character.content_hash)})` }"
         />
         <div class="absolute -top-16 -right-12 w-72 h-72 rounded-full bg-brand-500/25 blur-3xl pointer-events-none" />
         <div class="absolute -bottom-20 -left-8 w-72 h-72 rounded-full bg-accent-500/20 blur-3xl pointer-events-none" />
@@ -333,7 +353,8 @@ onMounted(loadData)
           <div class="relative shrink-0">
             <img
               v-if="character.avatar && character.avatar !== 'none'"
-              :src="`/characters/${encodeURIComponent(character.avatar)}`"
+              :src="characterCover(character.avatar, 'cover', character.content_hash)"
+              :alt="character.name"
               class="aspect-[3/4] w-40 rounded-2xl object-cover ring-2 ring-brand-500/40 shadow-glow"
             />
             <div
@@ -454,6 +475,16 @@ onMounted(loadData)
           </div>
         </div>
       </section>
+
+      <AppCard v-if="character.data?.creator_notes?.trim()" padding="md">
+        <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-primary mb-3">
+          <span class="w-1 h-4 rounded-full bg-brand-gradient" />
+          作者说明
+        </h3>
+        <p class="text-sm text-ink-secondary whitespace-pre-wrap leading-relaxed">
+          {{ character.data.creator_notes.trim() }}
+        </p>
+      </AppCard>
 
       <div class="grid md:grid-cols-2 gap-4">
         <AppCard padding="md">

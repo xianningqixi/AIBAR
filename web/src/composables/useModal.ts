@@ -52,7 +52,12 @@ export function useModal(open: () => boolean, panel: Ref<HTMLElement | undefined
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     window.addEventListener('keydown', onKey, true)
     await nextTick()
-    if (open() && isTop()) (focusable()[0] || panel.value)?.focus()
+    if (open() && isTop()) {
+      const preferred = panel.value?.querySelector<HTMLElement>(
+        '[data-autofocus], input:not([disabled]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea:not([disabled])',
+      )
+      ;(preferred || focusable()[0] || panel.value)?.focus()
+    }
   }, { immediate: true })
   onBeforeUnmount(release)
 }

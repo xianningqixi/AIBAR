@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
 import { usePersonasStore } from '@/stores/personas'
+import { useSessionStore } from '@/stores/session'
 import {
   characterGreetingPreview,
   characterGreetings,
@@ -31,6 +32,12 @@ const emit = defineEmits<{
 }>()
 
 const personas = usePersonasStore()
+const session = useSessionStore()
+
+function defaultPlayerDisplayName(): string {
+  const name = session.user?.name?.trim()
+  return name || 'User'
+}
 const selectedGreetingIndex = ref(0)
 const selectedPersonaId = ref(CUSTOM_PERSONA_ID)
 const playerName = ref('User')
@@ -60,7 +67,7 @@ function applyPersona(id: string) {
   const persona = personas.getPersona(id)
   // 切到「本次自定义」保留已输入的内容，方便在某个 persona 基础上微调
   if (!persona) return
-  playerName.value = persona.name || 'User'
+  playerName.value = persona.name || defaultPlayerDisplayName()
   playerDescription.value = persona.description || ''
 }
 
@@ -69,7 +76,7 @@ async function initialize() {
   await personas.load()
   if (epoch !== initializeEpoch || !props.modelValue) return
   selectedGreetingIndex.value = 0
-  playerName.value = 'User'
+  playerName.value = defaultPlayerDisplayName()
   playerDescription.value = ''
   const personaId = personas.activePersonaId || personas.personas[0]?.id || CUSTOM_PERSONA_ID
   applyPersona(personaId)
@@ -91,7 +98,7 @@ function confirmStart() {
     greetingIndex: selectedGreetingIndex.value,
     persona: {
       id: selectedPersonaId.value === CUSTOM_PERSONA_ID ? '' : selectedPersonaId.value,
-      name: playerName.value.trim() || 'User',
+      name: playerName.value.trim() || defaultPlayerDisplayName(),
       description: playerDescription.value.trim(),
     },
   })

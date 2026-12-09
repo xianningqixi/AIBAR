@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage } from '@/api/types'
-import { selectRecentMessages } from './buildPayload'
+import type { Character, ChatMessage, ModelProfile, Preset } from '@/api/types'
+import { buildGeneratePayload, selectRecentMessages } from './buildPayload'
 
 describe('selectRecentMessages', () => {
   it('keeps at most the newest 120 messages in chronological order', () => {
@@ -39,5 +39,65 @@ describe('selectRecentMessages', () => {
     ])
 
     expect(selected).toEqual([{ role: 'user', content: '[系统旁白]\n午夜钟声响起。' }])
+  })
+})
+
+describe('buildGeneratePayload', () => {
+  const baseProfile: ModelProfile = {
+    id: 'shared-1',
+    name: 'DeepSeek',
+    source: 'openai',
+    model: 'deepseek-chat',
+    endpoint: '',
+    temperature: 0.7,
+    maxTokens: 2048,
+    topP: 1,
+    presencePenalty: 0,
+    frequencyPenalty: 0,
+    enabled: true,
+  }
+
+  const baseCharacter: Character = {
+    name: 'Seraphina',
+    avatar: 'seraphina.png',
+    data: {
+      name: 'Seraphina',
+      description: '星象师',
+    },
+  }
+
+  it('forwards preset sampling parameters and prompt blocks into the generation payload', () => {
+    const preset: Preset = {
+      id: 'literary',
+      name: '文学沉浸',
+      systemPrompt: '注重感官与环境描写。',
+      temperature: 0.95,
+      maxTokens: 2048,
+      topP: 0.92,
+      presencePenalty: 0.3,
+      frequencyPenalty: 0.2,
+    }
+
+    const payload = buildGeneratePayload(
+      baseProfile,
+      baseCharacter,
+      [{ role: 'user', content: '抬头看星空' }],
+      '',
+      [],
+      preset,
+      '旅人',
+      '星象学徒',
+      '两人刚抵达观星塔。',
+    )
+
+    expect(payload.temperature).toBe(0.95)
+    expect(payload.top_p).toBe(0.92)
+    expect(payload.presence_penalty).toBe(0.3)
+    expect(payload.frequency_penalty).toBe(0.2)
+    const messages = payload.messages as Array<{ role: string; content: string }>
+    const systemContent = String(messages[0]?.content || '')
+    expect(systemContent).toContain('注重感官与环境描写。')
+    expect(systemContent).toContain('星象学徒')
+    expect(systemContent).toContain('两人刚抵达观星塔。')
   })
 })

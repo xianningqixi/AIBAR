@@ -17,6 +17,7 @@ import AppInput from '@/components/ui/AppInput.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
+import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import ModPicker from '@/components/mods/ModPicker.vue'
 import { getApiErrorMessage } from '@/api/client'
 import { PROVIDER_VOICES, TTS_PROVIDERS } from '@/api/tts'
@@ -126,24 +127,54 @@ function formatMemoryUpdatedAt(value: string): string {
   })
 }
 
+const editingMemory = ref(false)
+const memoryDraft = ref('')
+
+function startEditMemory() {
+  memoryDraft.value = chat.memorySummary
+  editingMemory.value = true
+}
+
+async function saveEditedMemory() {
+  await chat.saveManualMemorySummary(memoryDraft.value)
+  editingMemory.value = false
+  ui.addToast('长期记忆已保存', 'success')
+}
+
+async function runManualMemory() {
+  try {
+    await chat.triggerManualMemoryRefresh()
+    ui.addToast('长期记忆整理完成', 'success')
+  } catch (e: unknown) {
+    ui.addToast(`整理失败：${getApiErrorMessage(e)}`, 'error')
+  }
+}
+
 async function clearChatMemory() {
   await chat.clearMemorySummary()
+  editingMemory.value = false
   ui.addToast('记忆已清空', 'success')
 }
 
 const memoryStatusLabel = computed(() => {
   if (chat.memoryUpdating) return '整理中'
-  if (chat.memorySummary) return '已更新'
-  return chat.messages.length > 1 ? '待整理' : '等待对话'
+  if (chat.memorySummary) return '已生效'
+  if (!chat.autoMemoryEnabled) return '已关闭自动整理'
+  return chat.messages.length >= 12 ? '待整理' : '满 12 条触发'
 })
 const memoryStatusClass = computed(() => {
   if (chat.memoryUpdating) return 'bg-brand-500/15 text-brand-300'
   if (chat.memorySummary) return 'bg-success/15 text-success-strong'
-  return chat.messages.length > 1 ? 'bg-warning/15 text-warning' : 'bg-ink-primary/5 text-ink-muted'
+  return 'bg-ink-primary/5 text-ink-muted'
 })
 const memoryEmptyText = computed(() =>
-  chat.messages.length > 1 ? '下次发送时整理历史' : '暂无记忆',
+  chat.autoMemoryEnabled ? '对话满 12 条后自动压缩早期背景，也可随时手动整理或编写。' : '自动记忆已关闭，可手动编写或点击立即整理。',
 )
+
+function navigateAndCloseDrawer(path: string) {
+  ui.modelDrawerOpen = false
+  void router.push(path)
+}
 
 const globalModIds = computed(() =>
   modsStore.mods.filter((m) => m.enabled).map((m) => m.id),
@@ -343,12 +374,23 @@ function followDefaultTtsVoice() {
       </template>
 
       <template v-else-if="drawerTab === 'memory'">
+        <AppCard padding="sm" tone="sunken" class="space-y-3">
+          <AppCheckbox
+            :model-value="chat.autoMemoryEnabled"
+            label="自动整理长对话记忆（消耗少量积分）"
+            @update:model-value="chat.setAutoMemoryEnabled($event)"
+          />
+          <p class="text-xs text-ink-muted">
+            开启后，历史对话满 12 条且每新增 8 条时在后台使用当前模型提炼背景摘要；修改或删除早期消息时会自动重算。
+          </p>
+        </AppCard>
+
         <AppCard padding="sm" tone="sunken">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <h4 class="text-xs font-medium text-ink-secondary">
-                  自动记忆
+                  当前聊天记忆摘要
                 </h4>
                 <span
                   class="rounded-full px-2 py-0.5 text-[11px]"
@@ -358,32 +400,64 @@ function followDefaultTtsVoice() {
                 </span>
               </div>
               <p v-if="chat.memorySummary" class="mt-1 text-xs text-ink-muted">
-                已记忆 {{ chat.memoryMessageCount }} 条历史消息
+                覆盖前 {{ chat.memoryMessageCount }} 条历史消息
                 <span v-if="formatMemoryUpdatedAt(chat.memoryUpdatedAt)">
                   · {{ formatMemoryUpdatedAt(chat.memoryUpdatedAt) }}
                 </span>
               </p>
               <p v-else class="mt-1 text-xs text-ink-muted">{{ memoryEmptyText }}</p>
             </div>
-            <AppButton
-              size="sm"
-              variant="ghost"
-              :disabled="!chat.memorySummary || chat.memoryUpdating"
-              @click="clearChatMemory"
-            >
-              清空
-            </AppButton>
+            <div class="flex shrink-0 items-center gap-1">
+              <AppButton
+                size="sm"
+                variant="secondary"
+                :loading="chat.memoryUpdating"
+                :disabled="chat.messages.length < 2 || chat.isStreaming"
+                @click="runManualMemory"
+              >
+                立即整理
+              </AppButton>
+              <AppButton
+                v-if="!editingMemory"
+                size="sm"
+                variant="ghost"
+                :disabled="chat.memoryUpdating"
+                @click="startEditMemory"
+              >
+                编辑
+              </AppButton>
+              <AppButton
+                v-if="chat.memorySummary && !editingMemory"
+                size="sm"
+                variant="ghost"
+                :disabled="chat.memoryUpdating"
+                @click="clearChatMemory"
+              >
+                清空
+              </AppButton>
+            </div>
+          </div>
+
+          <div v-if="editingMemory" class="mt-3 space-y-2">
+            <AppTextarea
+              v-model="memoryDraft"
+              :rows="5"
+              auto-grow
+              :max-height="260"
+              placeholder="手动输入或修正角色需要长期记住的剧情事实、人物关系与关键约定…"
+            />
+            <div class="flex justify-end gap-2">
+              <AppButton size="sm" variant="ghost" @click="editingMemory = false">取消</AppButton>
+              <AppButton size="sm" @click="saveEditedMemory">保存记忆</AppButton>
+            </div>
           </div>
           <p
-            v-if="chat.memorySummary"
+            v-else-if="chat.memorySummary"
             class="mt-3 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-secondary"
           >
             {{ chat.memorySummary }}
           </p>
         </AppCard>
-        <p class="text-xs text-ink-muted">
-          对话变长后会自动把早期消息压缩成记忆摘要，随每次生成一起送给模型。
-        </p>
       </template>
 
       <template v-else-if="drawerTab === 'world'">
@@ -406,15 +480,15 @@ function followDefaultTtsVoice() {
           :model-value="chat.selectedModIds"
           :mods="modsStore.mods"
           :locked-ids="globalModIds"
-          title="本聊天加载 MOD"
-          description="全局 MOD 已锁定加载。这里勾选的额外 MOD 会写入当前聊天存档。"
+          title="本聊天加载提示词扩展 (MOD)"
+          description="全局已启用的扩展会默认生效；此处勾选的扩展仅绑定到当前聊天存档。"
           compact
           @update:model-value="handleModIdsUpdate"
         />
 
         <div class="flex items-center justify-end gap-3">
-          <AppButton size="sm" variant="secondary" @click="router.push('/worlds')">管理世界书</AppButton>
-          <AppButton size="sm" variant="secondary" @click="router.push('/mods')">管理 MOD</AppButton>
+          <AppButton size="sm" variant="secondary" @click="navigateAndCloseDrawer('/worlds')">管理世界书</AppButton>
+          <AppButton size="sm" variant="secondary" @click="navigateAndCloseDrawer('/mods')">管理 MOD</AppButton>
         </div>
       </template>
 

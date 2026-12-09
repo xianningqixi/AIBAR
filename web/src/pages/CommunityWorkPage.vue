@@ -148,6 +148,7 @@ async function rate(score: number) {
     if (epoch !== pageEpoch) return
     work.value = { ...work.value, ...updated }
     catalog.syncWork(updated)
+    ui.addToast(`已评为 ${score} 星`, 'success')
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
     ui.addToast(`评分失败：${getApiErrorMessage(e)}`, 'error')
@@ -194,9 +195,18 @@ async function removeComment(id: string) {
 async function toggleVisibility() {
   if (!work.value || managing.value) return
   const epoch = pageEpoch
+  const hiding = work.value.status === 'published'
+  if (hiding) {
+    const confirmed = await confirmDialog({
+      title: '下架社区作品',
+      message: `下架后其他用户将无法在社区看到「${work.value.title}」（已克隆的私人副本不受影响），确认下架？`,
+      confirmText: '确认下架',
+    })
+    if (!confirmed || epoch !== pageEpoch || !work.value) return
+  }
   managing.value = true
   try {
-    const status = work.value.status === 'published' ? 'hidden' : 'published'
+    const status = hiding ? 'hidden' : 'published'
     const updated = await setCommunityWorkStatus(work.value.id, status)
     if (epoch !== pageEpoch) return
     work.value = { ...work.value, ...updated }
@@ -207,6 +217,26 @@ async function toggleVisibility() {
     ui.addToast(`操作失败：${getApiErrorMessage(error)}`, 'error')
   } finally {
     if (epoch === pageEpoch) managing.value = false
+  }
+}
+
+async function resumeExistingCopy() {
+  const avatar = work.value?.myLaunchedCopy?.avatar
+  if (!avatar) return
+  try {
+    const character = await fetchCharacter(avatar)
+    chars.upsertCharacter(character)
+    const analysis = analyzeCharacterRuntime(character)
+    if (analysis.requiresCompatibility) {
+      await models.load()
+      const modelId = models.activeProfile.id
+      if (!modelId) throw new Error('暂无可用共享模型，请联系管理员配置模型')
+      await launchStCompatibility(character, { chat: character.chat || undefined, modelId })
+      return
+    }
+    await router.push(`/chat/${encodeURIComponent(avatar)}`)
+  } catch (e: unknown) {
+    ui.addToast(`继续对话失败：${getApiErrorMessage(e)}`, 'error')
   }
 }
 
@@ -293,6 +323,8 @@ async function useWork(versionId?: string) {
     }
     const chatId = await createChatFromStory(launched.story, character)
     if (!accountIsCurrent()) return
+    const { useStoriesStore } = await import('@/stores/stories')
+    useStoriesStore().invalidate()
     await finishLaunch(launched, chatId, epoch)
   } catch (e: unknown) {
     if (epoch !== pageEpoch) return
@@ -367,6 +399,7 @@ async function confirmCommunityStart(selection: CharacterStartSelection) {
       greeting: selection.greeting,
       greetingIndex: selection.greetingIndex,
       persona: selection.persona,
+      profileId: models.activeProfileId || undefined,
     })
     if (!accountIsCurrent()) {
       if (pending.pageEpoch !== pageEpoch) return
@@ -441,7 +474,17 @@ onBeforeUnmount(() => { pageEpoch += 1 })
               <span v-for="tag in work.tags" :key="tag" class="rounded bg-surface-sunken px-2 py-1 text-xs text-ink-secondary">{{ tag }}</span>
             </div>
             <div class="mt-6 flex flex-wrap items-center gap-3">
-              <AppButton size="lg" :disabled="starting" @click="useWork()">{{ starting ? (isMod ? '正在导入…' : '正在创建…') : (isMod ? '导入提示词' : '开始聊天') }}</AppButton>
+              <template v-if="!isMod && work.myLaunchedCopy?.avatar">
+                <AppButton size="lg" variant="gradient" :disabled="starting" @click="resumeExistingCopy">
+                  继续上次对话
+                </AppButton>
+                <AppButton size="lg" variant="secondary" :disabled="starting" @click="useWork()">
+                  {{ starting ? '正在创建…' : '新开一局' }}
+                </AppButton>
+              </template>
+              <AppButton v-else size="lg" :disabled="starting" @click="useWork()">
+                {{ starting ? (isMod ? '正在导入…' : '正在创建…') : (isMod ? '导入提示词' : '开始聊天') }}
+              </AppButton>
               <AppButton variant="secondary" size="lg" @click="toggleFavorite">{{ work.favorite ? '已收藏' : '收藏' }} · {{ work.favoriteCount }}</AppButton>
             </div>
 
@@ -453,7 +496,10 @@ onBeforeUnmount(() => { pageEpoch += 1 })
               </div>
               <div class="min-w-0 px-1">
                 <p class="text-xs text-ink-muted">评分</p>
-                <p class="mt-1 text-lg font-semibold text-ink-primary">{{ work.ratingAverage.toFixed(1) }}</p>
+                <p class="mt-1 text-lg font-semibold text-ink-primary">
+                  {{ work.ratingCount > 0 ? work.ratingAverage.toFixed(1) : '暂无' }}
+                  <span v-if="work.ratingCount > 0" class="text-xs font-normal text-ink-muted">({{ work.ratingCount }})</span>
+                </p>
               </div>
               <div class="min-w-0 px-1">
                 <p class="text-xs text-ink-muted">收藏</p>
@@ -478,11 +524,29 @@ onBeforeUnmount(() => { pageEpoch += 1 })
             <pre class="mt-4 max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border-subtle bg-surface-sunken p-4 font-mono text-xs leading-relaxed text-ink-secondary">{{ work.mod?.content || '该版本没有可预览的提示词内容' }}</pre>
           </section>
 
+          <section v-if="!isMod && work.preview && (work.preview.openingGreeting || work.preview.scenario)" class="mb-8 space-y-4 border-b border-border pb-8">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-lg font-semibold text-ink-primary">开局与设定预览</h2>
+              <span v-if="work.preview.alternateGreetingCount" class="rounded bg-brand-500/10 px-2 py-1 text-xs text-brand-300">
+                另有 {{ work.preview.alternateGreetingCount }} 个备选开局
+              </span>
+            </div>
+            <div v-if="work.preview.scenario" class="rounded-xl border border-border-subtle bg-surface p-4">
+              <p class="text-xs font-semibold text-ink-muted">故事场景</p>
+              <p class="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink-secondary">{{ work.preview.scenario }}</p>
+            </div>
+            <div v-if="work.preview.openingGreeting" class="rounded-xl border border-border-subtle bg-surface-sunken p-4">
+              <p class="text-xs font-semibold text-ink-muted">开场白预览{{ work.preview.characterName ? ` · ${work.preview.characterName}` : '' }}</p>
+              <p class="mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-ink-secondary">{{ work.preview.openingGreeting }}</p>
+            </div>
+          </section>
+
           <section>
-            <div class="flex items-center justify-between gap-4">
+            <div class="flex flex-wrap items-center justify-between gap-4">
               <h2 class="text-lg font-semibold text-ink-primary">评论</h2>
-              <div class="flex items-center gap-1" aria-label="作品评分">
-                <button v-for="score in 5" :key="score" class="p-1 text-xl" :class="score <= work.myRating ? 'text-warning' : 'text-ink-muted/35'" :title="`${score} 分`" @click="rate(score)">★</button>
+              <div class="flex items-center gap-1.5" aria-label="作品评分">
+                <span class="text-xs text-ink-muted">{{ work.myRating ? `我的评分 ${work.myRating}★` : '点击评分：' }}</span>
+                <button v-for="score in 5" :key="score" type="button" class="p-0.5 text-xl transition-transform hover:scale-110" :class="score <= work.myRating ? 'text-warning' : 'text-ink-muted/35 hover:text-warning/70'" :title="`评为 ${score} 分`" @click="rate(score)">★</button>
               </div>
             </div>
             <form class="mt-4 space-y-3" @submit.prevent="submitComment">
@@ -515,41 +579,47 @@ onBeforeUnmount(() => { pageEpoch += 1 })
         <aside>
           <h2 class="text-sm font-semibold text-ink-primary">版本</h2>
 
-          <!-- 桌面端：垂直列表 -->
+          <!-- 桌面端：垂直列表（避免 <button> 内嵌 <button>） -->
           <div class="mt-3 hidden space-y-2 md:block">
-            <button
+            <div
               v-for="version in work.versions"
               :key="version.id"
               class="w-full rounded-xl border p-3 text-left transition-colors"
-              :class="selectedVersionId === version.id || currentVersionId === version.id
+              :class="(selectedVersionId || currentVersionId) === version.id
                 ? 'border-brand-500/50 bg-brand-500/10'
                 : 'border-border bg-surface hover:border-brand-500/40'"
-              :disabled="starting"
-              @click="selectVersion(version.id)"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-sm font-semibold">
-                  v{{ version.versionNumber }}
-                  <span v-if="version.id === currentVersionId" class="ml-1.5 text-[11px] font-normal text-brand-300">当前</span>
-                </span>
-                <span class="text-[11px] text-ink-muted">{{ formatDate(version.createdAt) }}</span>
-              </div>
-              <p class="mt-1 line-clamp-2 text-xs text-ink-secondary">{{ version.versionNote || (version.versionNumber === 1 ? '初始发布' : '未填写版本说明') }}</p>
+              <button
+                type="button"
+                class="w-full text-left"
+                :disabled="starting"
+                @click="selectVersion(version.id)"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-semibold">
+                    v{{ version.versionNumber }}
+                    <span v-if="version.id === currentVersionId" class="ml-1.5 text-[11px] font-normal text-brand-300">最新</span>
+                  </span>
+                  <span class="text-[11px] text-ink-muted">{{ formatDate(version.createdAt) }}</span>
+                </div>
+                <p class="mt-1 line-clamp-2 text-xs text-ink-secondary">{{ version.versionNote || (version.versionNumber === 1 ? '初始发布' : '未填写版本说明') }}</p>
+              </button>
 
               <div v-if="selectedVersionId === version.id" class="mt-3 flex items-center gap-2 border-t border-border-subtle pt-3">
-                <AppButton size="sm" :disabled="starting" @click.stop="confirmUseVersion(version.id)">{{ isMod ? '导入此版本' : '使用此版本' }}</AppButton>
-                <AppButton size="sm" variant="secondary" @click.stop="selectedVersionId = ''">收起</AppButton>
+                <AppButton size="sm" :disabled="starting" @click="confirmUseVersion(version.id)">{{ isMod ? '导入此版本' : '使用此版本' }}</AppButton>
+                <AppButton size="sm" variant="secondary" @click="selectedVersionId = ''">收起</AppButton>
               </div>
-            </button>
+            </div>
           </div>
 
           <!-- 移动端：横向滚动 chips -->
-          <div class="relative -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1 md:hidden">
+          <div class="relative -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden">
             <button
               v-for="version in work.versions"
               :key="version.id"
+              type="button"
               class="shrink-0 rounded-xl border px-3 py-2 text-left transition-colors"
-              :class="selectedVersionId === version.id || currentVersionId === version.id
+              :class="(selectedVersionId || currentVersionId) === version.id
                 ? 'border-brand-500 bg-brand-500/10'
                 : 'border-border bg-surface hover:border-brand-500/40'"
               :disabled="starting"
@@ -557,7 +627,7 @@ onBeforeUnmount(() => { pageEpoch += 1 })
             >
               <span class="text-sm font-semibold">
                 v{{ version.versionNumber }}
-                <span v-if="version.id === currentVersionId" class="ml-1 text-[11px] font-normal text-brand-300">当前</span>
+                <span v-if="version.id === currentVersionId" class="ml-1 text-[11px] font-normal text-brand-300">最新</span>
               </span>
             </button>
           </div>

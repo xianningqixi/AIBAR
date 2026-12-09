@@ -1,4 +1,4 @@
-import { fetchCharacter, setCharacterChat } from '@/api/characters'
+import { fetchCharacter } from '@/api/characters'
 import type { Character } from '@/api/types'
 import { createCharacterChatName } from '@/lib/storyStart'
 
@@ -29,6 +29,10 @@ function safeReturnPath(value: string): string {
     || Array.from(trimmed).some((ch) => ch.charCodeAt(0) <= 0x1f)
   ) {
     return '/aibar/'
+  }
+  // 避免从 /chat/:avatar 兼容拦截页进入后点“返回 AIBAR”再次回到拦截页形成死循环
+  if (/#\/chat\/([^/?#]+)/.test(trimmed)) {
+    return trimmed.replace(/#\/chat\/([^/?#]+).*$/, '#/character/$1')
   }
   return trimmed
 }
@@ -90,7 +94,6 @@ export async function launchStCompatibility(
   options: { chat?: string; returnTo?: string; modelId?: string } = {},
 ): Promise<never> {
   const chat = (options.chat || createCharacterChatName(character)).replace(/\.jsonl$/i, '')
-  await setCharacterChat(character.avatar, chat)
 
   const now = Date.now()
   purgeExpiredApprovals(now)

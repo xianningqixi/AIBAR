@@ -29,6 +29,10 @@ export default defineConfig(({ mode }) => {
           target: ST,
           changeOrigin: false,
         },
+        '/login': {
+          target: ST,
+          changeOrigin: false,
+        },
         '/thumbnail': {
           target: ST,
           changeOrigin: false,

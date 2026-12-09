@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MEMORY_INITIAL_MIN_HISTORY,
   MEMORY_REFRESH_MESSAGE_INTERVAL,
   MEMORY_SUMMARY_MAX_CHARS,
   MEMORY_TRANSCRIPT_MAX_CHARS,
@@ -47,9 +48,10 @@ describe('normalizeMemoryReply', () => {
 describe('shouldRefreshMemory', () => {
   const history = (count: number) => Array.from({ length: count + 1 }, (_, i) => msg('user', `m${i}`))
 
-  it('waits for enough history, refreshes immediately on first summary, then every interval', () => {
-    expect(shouldRefreshMemory(history(1), 0)).toBe(false)
-    expect(shouldRefreshMemory(history(2), 0)).toBe(true)
+  it('waits for enough history before first summary, then refreshes every interval', () => {
+    expect(shouldRefreshMemory(history(2), 0)).toBe(false)
+    expect(shouldRefreshMemory(history(MEMORY_INITIAL_MIN_HISTORY - 1), 0)).toBe(false)
+    expect(shouldRefreshMemory(history(MEMORY_INITIAL_MIN_HISTORY), 0)).toBe(true)
     expect(shouldRefreshMemory(history(5), 3)).toBe(false)
     expect(shouldRefreshMemory(history(3 + MEMORY_REFRESH_MESSAGE_INTERVAL), 3)).toBe(true)
   })

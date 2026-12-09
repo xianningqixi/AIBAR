@@ -52,13 +52,20 @@ const testModel = reactive({
   error: '',
 })
 
+import { characterCover } from '@/lib/characterMeta'
+
 const tags = computed(() => story.value?.tags || [])
 const storyHeroImage = computed(() => {
   if (story.value?.coverImage) return story.value.coverImage
   if (character.value?.avatar && character.value.avatar !== 'none') {
-    return `/characters/${encodeURIComponent(character.value.avatar)}`
+    return characterCover(character.value.avatar, 'cover', character.value.content_hash)
   }
   return ''
+})
+const resolvedModelLabel = computed(() => {
+  const id = story.value?.modelProfileId
+  if (!id) return '跟随默认共享模型'
+  return models.getProfile(id)?.name || '已绑定的共享模型'
 })
 const modCount = computed(() => startModIds.value.length)
 const selectedModNames = computed(() =>
@@ -75,11 +82,11 @@ async function loadData() {
       getStory(storyId.value),
       chars.characters.length ? Promise.resolve() : chars.load(),
       mods.load(),
-      models.loadSecrets(),
+      models.load().catch(() => undefined),
       worldInfoStore.load().catch(() => undefined),
     ])
     story.value = loadedStory
-    character.value = await chars.ensureFullCharacter(loadedStory.characterAvatar)
+    character.value = await chars.ensureFullCharacter(loadedStory.characterAvatar).catch(() => null)
     startModIds.value = [...(loadedStory.modIds || [])]
     testModel.profileId = loadedStory.modelProfileId || models.activeProfileId
     testModel.world = loadedStory.world || ''
@@ -173,13 +180,18 @@ async function runStoryTest() {
     const worldInfoText = await getMatchedWorldInfo(worldName, draftCharacter, [
       { role: 'user', content: testModel.prompt },
     ])
+    const activeTestMods = mods.getModsByIds(startModIds.value).map((mod) => ({
+      ...mod,
+      enabled: true,
+    }))
     const payload = buildGeneratePayload(
       profile,
       draftCharacter,
       [{ role: 'user', content: testModel.prompt }],
       worldInfoText,
-      [],
+      activeTestMods,
     )
+    ;(payload as Record<string, unknown>).aibar_purpose = 'test'
     const reply = await generateReply(payload)
     testModel.result = reply || '(模型返回了空响应)'
   } catch (e: unknown) {
@@ -320,7 +332,7 @@ onMounted(loadData)
               </button>
               <span v-else class="inline-flex items-center gap-1.5 text-sm text-danger">
                 <span class="w-1.5 h-1.5 rounded-full bg-danger" />
-                绑定角色不存在
+                绑定角色不存在（{{ story.characterAvatar }}）
               </span>
               <span v-if="story.world">世界书 · {{ story.world }}</span>
               <span v-if="modCount">{{ modCount }} 个 MOD</span>
@@ -339,11 +351,15 @@ onMounted(loadData)
               </button>
             </div>
             <div class="flex flex-wrap gap-2 pt-1">
-              <AppButton variant="gradient" :loading="starting" :disabled="starting || !character" @click="startStory">
+              <AppButton v-if="character" variant="gradient" :loading="starting" :disabled="starting" @click="startStory">
                 开始故事
               </AppButton>
+              <AppButton v-else variant="gradient" @click="router.push(`/story/${encodeURIComponent(story.id)}/edit`)">
+                重新绑定角色
+              </AppButton>
+              <AppButton variant="secondary" @click="router.push(`/story/${encodeURIComponent(story.id)}/edit`)">编辑故事</AppButton>
               <AppButton variant="secondary" @click="renameStory">重命名</AppButton>
-              <AppButton variant="secondary" @click="router.push({ path: '/story/new', query: { avatar: story.characterAvatar } })">用同角色新建</AppButton>
+              <AppButton v-if="character" variant="secondary" @click="router.push({ path: '/story/new', query: { avatar: story.characterAvatar } })">用同角色新建</AppButton>
             </div>
           </div>
         </div>
@@ -395,7 +411,7 @@ onMounted(loadData)
           </div>
           <div class="flex items-center justify-between gap-4 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
             <dt class="text-xs text-ink-muted">模型配置</dt>
-            <dd class="text-ink-primary">{{ story.modelProfileId || '使用默认模型' }}</dd>
+            <dd class="text-ink-primary">{{ resolvedModelLabel }}</dd>
           </div>
           <div class="flex items-center justify-between gap-4 rounded-lg bg-surface-sunken p-3 ring-1 ring-border-subtle">
             <dt class="text-xs text-ink-muted">默认 MOD</dt>

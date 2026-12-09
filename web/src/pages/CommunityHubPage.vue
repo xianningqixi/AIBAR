@@ -33,10 +33,13 @@ const ui = useUiStore()
 
 type HubSource = 'community' | 'discord'
 
-const source = ref<HubSource>(route.query.source === 'discord' ? 'discord' : 'community')
+const source = ref<HubSource>(session.isAdmin && route.query.source === 'discord' ? 'discord' : 'community')
 const catalog = useCommunityCatalogStore()
 const cardUpload = useDiscordCardUploadStore()
 const { works, previousWorks, loading, loadingMore, search, type, ranking, noImage, favoritesOnly, mineOnly, hasMore, activeTag, availableTags, stale, error: catalogError } = storeToRefs(catalog)
+if (typeof route.query.q === 'string' && route.query.q.trim()) {
+  search.value = route.query.q.trim()
+}
 const { loadWorks, loadTags } = catalog
 const displayedWorks = computed(() => (works.value.length ? works.value : loading.value ? previousWorks.value : []))
 const isRefreshingOverlay = computed(() => loading.value && previousWorks.value.length > 0)
@@ -371,6 +374,7 @@ onBeforeUnmount(() => {
 
     <main class="page-shell">
       <AppSegmentedControl
+        v-if="session.isAdmin"
         v-model="source"
         class="mb-6"
         aria-label="社区来源"

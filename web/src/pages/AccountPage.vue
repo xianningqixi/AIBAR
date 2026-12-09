@@ -54,11 +54,41 @@ const { loading: saving, run: savePassword } = useAsyncAction(async () => {
   ui.addToast('密码已更新', 'success')
 }, { errorPrefix: '密码更新失败' })
 
-function ledgerLabel(kind: string): string {
-  if (kind === 'signup_bonus') return '新用户赠送'
+function ledgerLabel(entry: { kind: string; detail?: Record<string, unknown> }): string {
+  const { kind, detail } = entry
+  if (kind === 'signup_bonus') return '新用户初始赠送'
   if (kind === 'redemption') return '额度卡兑换'
-  if (kind === 'generation') return '模型生成'
+  if (kind === 'generation') {
+    const purpose = String(detail?.purpose || 'chat')
+    const charName = typeof detail?.characterName === 'string' && detail.characterName.trim()
+      ? detail.characterName.trim()
+      : ''
+    const modelName = typeof detail?.modelName === 'string' && detail.modelName.trim()
+      ? detail.modelName.trim()
+      : ''
+    const purposeMap: Record<string, string> = {
+      chat: '角色对话',
+      regenerate: '重新生成回复',
+      memory: '自动记忆整理',
+      draft: 'AI 辅助起草',
+      reply_draft: 'AI 拟回复建议',
+      test: '试聊测试',
+    }
+    const base = purposeMap[purpose] || '模型生成'
+    return [base, charName, modelName].filter(Boolean).join(' · ')
+  }
   return kind
+}
+
+function ledgerTokenHint(detail?: Record<string, unknown>): string {
+  const inTok = Number(detail?.inputTokens || 0)
+  const outTok = Number(detail?.outputTokens || 0)
+  if (!inTok && !outTok) return ''
+  return ` · 输入 ${inTok.toLocaleString('en-US')} / 输出 ${outTok.toLocaleString('en-US')} tokens`
+}
+
+function toggleTheme() {
+  ui.setTheme(ui.theme === 'dark' ? 'light' : 'dark')
 }
 
 const { loading: redeeming, run: redeem } = useAsyncAction(async () => {
@@ -80,18 +110,53 @@ onMounted(loadBilling)
   <div class="min-h-[100dvh] bg-bg">
     <AppPageHeader title="我的账号" :show-back="false" width="4xl" />
     <main class="mx-auto max-w-4xl space-y-6 px-5 py-6 md:px-8 lg:px-10">
-      <AppCard padding="md" class="flex items-center gap-4">
-        <div class="group relative">
-          <div class="flex h-14 w-14 items-center justify-center rounded-xl bg-brand-gradient text-xl font-semibold text-white">{{ session.user?.name?.slice(0, 1) || 'A' }}</div>
-          <div class="absolute inset-0 flex cursor-pointer items-center justify-center rounded-xl bg-black/40 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100" @click="ui.addToast('头像更换功能即将上线', 'info')">
-            更换
+      <AppCard padding="md" class="flex flex-wrap items-center justify-between gap-4">
+        <div class="flex min-w-0 items-center gap-4">
+          <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-xl font-semibold text-white">
+            {{ session.user?.name?.slice(0, 1) || 'A' }}
+          </div>
+          <div class="min-w-0">
+            <h1 class="truncate text-xl font-semibold text-ink-primary">{{ session.user?.name }}</h1>
+            <p class="mt-1 text-sm text-ink-muted">@{{ session.user?.handle }} · {{ session.isAdmin ? '管理员' : '普通用户' }}</p>
           </div>
         </div>
-        <div class="min-w-0">
-          <h1 class="truncate text-xl font-semibold text-ink-primary">{{ session.user?.name }}</h1>
-          <p class="mt-1 text-sm text-ink-muted">@{{ session.user?.handle }} · {{ session.isAdmin ? '管理员' : '普通用户' }}</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton size="sm" variant="secondary" @click="router.push('/settings')">
+            个人设置
+          </AppButton>
+          <AppButton size="sm" variant="secondary" @click="toggleTheme">
+            {{ ui.theme === 'dark' ? '切换浅色' : '切换深色' }}
+          </AppButton>
+          <AppButton v-if="session.isAdmin" size="sm" variant="gradient" @click="router.push('/admin')">
+            管理后台
+          </AppButton>
         </div>
       </AppCard>
+
+      <div class="grid gap-3 sm:grid-cols-2 md:hidden">
+        <button
+          type="button"
+          class="flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-4 py-3 text-left transition-colors hover:border-brand-500/40"
+          @click="router.push('/settings')"
+        >
+          <div>
+            <p class="text-sm font-semibold text-ink-primary">设置与玩家身份</p>
+            <p class="mt-0.5 text-xs text-ink-muted">{{ session.isAdmin ? '共享模型 · 提示词预设 · 图像 · 语音' : '玩家身份 · 提示词预设 · 图像生成' }}</p>
+          </div>
+          <span class="text-sm text-brand-300">→</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-4 py-3 text-left transition-colors hover:border-brand-500/40"
+          @click="router.push('/stories')"
+        >
+          <div>
+            <p class="text-sm font-semibold text-ink-primary">资料库快捷管理</p>
+            <p class="mt-0.5 text-xs text-ink-muted">角色库 · 故事卡 · 世界书 · 提示词 MOD</p>
+          </div>
+          <span class="text-sm text-brand-300">→</span>
+        </button>
+      </div>
 
       <AppCard v-if="session.user && !session.user.password" padding="md" tone="warning"
         title="安全提醒"
@@ -122,8 +187,8 @@ onMounted(loadBilling)
           <div v-if="billing.ledger.length" class="divide-y divide-border-subtle border-y border-border-subtle">
             <div v-for="entry in paginatedLedger" :key="entry.id" class="flex items-center gap-4 py-3 text-sm">
               <div class="min-w-0 flex-1">
-                <p class="font-medium text-ink-primary">{{ ledgerLabel(entry.kind) }}</p>
-                <p class="mt-1 text-xs text-ink-muted">{{ formatDateTime(entry.createdAt) }} · 余额 {{ formatPoints(entry.balanceAfter) }}</p>
+                <p class="truncate font-medium text-ink-primary">{{ ledgerLabel(entry) }}</p>
+                <p class="mt-1 text-xs text-ink-muted">{{ formatDateTime(entry.createdAt) }} · 余额 {{ formatPoints(entry.balanceAfter) }}{{ ledgerTokenHint(entry.detail) }}</p>
               </div>
               <span class="shrink-0 font-semibold tabular-nums" :class="entry.delta >= 0 ? 'text-success' : 'text-ink-primary'">
                 {{ entry.delta >= 0 ? '+' : '' }}{{ formatPoints(entry.delta) }}

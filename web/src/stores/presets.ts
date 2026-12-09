@@ -14,7 +14,7 @@ const DEFAULTS: Preset[] = [
     maxTokens: 4096,
     presencePenalty: 0.3,
     frequencyPenalty: 0.3,
-    systemPrompt: '',
+    systemPrompt: '注重丰富的感官细节、情绪张力与富有趣味的戏剧冲突，语言生动鲜活、富有画面感。',
   },
   {
     id: 'preset-precise',
@@ -24,7 +24,7 @@ const DEFAULTS: Preset[] = [
     maxTokens: 2048,
     presencePenalty: 0,
     frequencyPenalty: 0,
-    systemPrompt: '',
+    systemPrompt: '严格遵循角色已知设定、场景逻辑与前文对话事实，克制无根据的发散，回应紧凑准确。',
   },
   {
     id: 'preset-balanced',
@@ -34,7 +34,7 @@ const DEFAULTS: Preset[] = [
     maxTokens: 4096,
     presencePenalty: 0.1,
     frequencyPenalty: 0.1,
-    systemPrompt: '',
+    systemPrompt: '兼顾角色情感深度与自然的叙事节奏，贴合玩家行动推进剧情并留出合理的互动空间。',
   },
 ]
 

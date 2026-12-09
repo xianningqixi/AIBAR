@@ -5,6 +5,7 @@ import type { ChatMessage } from '@/api/types'
 
 export const MEMORY_TRANSCRIPT_MAX_CHARS = 120000
 export const MEMORY_SUMMARY_MAX_CHARS = 1800
+export const MEMORY_INITIAL_MIN_HISTORY = 12
 export const MEMORY_REFRESH_MESSAGE_INTERVAL = 8
 
 export function formatMemoryTranscript(
@@ -48,11 +49,13 @@ export function normalizeMemoryReply(reply: string): string {
   return `${cleaned.slice(0, MEMORY_SUMMARY_MAX_CHARS).trim()}...`
 }
 
-/** 最后一条是刚生成的回复，不计入历史；历史每积累 8 条刷新一次摘要。 */
+/** 最后一条是刚生成的回复，不计入历史；首次满 12 条后建立摘要，此后每积累 8 条刷新一次，避免首轮刚开聊就静默双倍扣费。 */
 export function shouldRefreshMemory(sourceMessages: ChatMessage[], previousCount: number): boolean {
   const historyCount = Math.max(0, sourceMessages.length - 1)
+  if (previousCount === 0) {
+    return historyCount >= MEMORY_INITIAL_MIN_HISTORY
+  }
   if (historyCount < 2) return false
-  if (previousCount === 0) return true
   return historyCount - previousCount >= MEMORY_REFRESH_MESSAGE_INTERVAL
 }
 

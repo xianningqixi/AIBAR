@@ -10,7 +10,7 @@ import type {
 } from '@/api/types'
 import { fetchChat, saveChat } from '@/api/chats'
 import { generateReply, generateReplyStream } from '@/api/generate'
-import { getApiErrorMessage } from '@/api/client'
+import { ApiError, getApiErrorMessage } from '@/api/client'
 import { buildChatCompletionPayload, buildGeneratePayload, getCharacterChatName } from '@/lib/buildPayload'
 import { buildReplyDraftPayload, parseReplyDraftOptions, type ReplyDraftOption } from '@/lib/replyDraft'
 import { getMatchedWorldInfo } from '@/lib/worldInfoMatch'
@@ -26,7 +26,19 @@ import { useModelProfilesStore } from './modelProfiles'
 import { useModsStore } from './mods'
 import { usePresetsStore } from './presets'
 import { usePersonasStore } from './personas'
+import { useSessionStore } from './session'
 import { useUiStore } from './ui'
+
+const AUTO_MEMORY_STORAGE_KEY = 'aibar_auto_memory_enabled'
+
+function readAutoMemoryPreference(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    return localStorage.getItem(AUTO_MEMORY_STORAGE_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
 
   type GenerationOptions = {
     extraMessages?: ChatMessage[]
@@ -34,7 +46,9 @@ import { useUiStore } from './ui'
     insertAtIndex?: number
     restoreSnapshot?: ChatMessage
     swipes?: string[]
+    swipeReasonings?: Record<number, string>
     updateMemory?: boolean
+    purpose?: 'chat' | 'regenerate' | 'memory' | 'draft' | 'reply_draft' | 'test'
   }
 
 export const useChatStore = defineStore('chat', () => {
@@ -61,6 +75,23 @@ export const useChatStore = defineStore('chat', () => {
   const replyDraftLoading = ref(false)
   const replyDraftOptions = ref<ReplyDraftOption[]>([])
   const replyDraftError = ref('')
+  const autoMemoryEnabled = ref(readAutoMemoryPreference())
+  const insufficientPointsAlert = ref<{ message: string; available?: number; required?: number } | null>(null)
+
+  function setAutoMemoryEnabled(enabled: boolean) {
+    autoMemoryEnabled.value = enabled
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(AUTO_MEMORY_STORAGE_KEY, enabled ? 'true' : 'false')
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  function dismissInsufficientPointsAlert() {
+    insufficientPointsAlert.value = null
+  }
 
   const streaming = ref<StreamState>({
     active: false,
@@ -267,9 +298,10 @@ export const useChatStore = defineStore('chat', () => {
     const stored = getMetadataPersona()
     if (stored) return stored
     const active = usePersonasStore().activePersona
+    const accountName = useSessionStore().user?.name?.trim()
     return {
       id: active?.id || '',
-      name: active?.name || 'User',
+      name: active?.name || accountName || 'User',
       description: active?.description || '',
     }
   }
@@ -311,6 +343,20 @@ export const useChatStore = defineStore('chat', () => {
   async function clearMemorySummary() {
     writeMemoryState('', 0)
     await persistSafe()
+  }
+
+  async function saveManualMemorySummary(summary: string) {
+    const trimmed = summary.trim()
+    const count = trimmed ? Math.max(getMemoryState().messageCount, Math.max(0, messages.value.length - 1)) : 0
+    writeMemoryState(trimmed, count)
+    await persistSafe()
+  }
+
+  async function triggerManualMemoryRefresh() {
+    if (!character.value || memoryUpdating.value || streaming.value.active) return
+    const effectiveCharacter = getEffectiveCharacter() || character.value
+    const persona = getGenerationPersona()
+    await refreshMemorySummary([...messages.value], selectedProfile.value, effectiveCharacter, persona.name)
   }
 
   function getEffectiveCharacter(): Character | null {
@@ -371,7 +417,7 @@ export const useChatStore = defineStore('chat', () => {
     // persistSafe 自带脏标记合并与失败 toast，生成结束后的保存会自然收敛。
     void persistSafe()
     if (epoch !== accountEpoch || activeChatEpoch !== chatEpoch) return true
-    await runGeneration({ updateMemory: true })
+    await runGeneration({ updateMemory: true, purpose: 'chat' })
     return true
   }
 
@@ -410,6 +456,7 @@ export const useChatStore = defineStore('chat', () => {
         effectiveCharacter,
         userName,
       )
+      payload.aibar_purpose = 'memory'
       if (!shouldCommit()) return previousMemory
       let reply: string
       try {
@@ -438,7 +485,7 @@ export const useChatStore = defineStore('chat', () => {
     userName: string,
     shouldCommit: () => boolean,
   ) {
-    if (memoryUpdating.value || !shouldCommit()) return
+    if (!autoMemoryEnabled.value || memoryUpdating.value || !shouldCommit()) return
     const sourceMessages = [...messages.value]
     if (!shouldRefreshMemory(sourceMessages, getMemoryState().messageCount)) return
 
@@ -457,7 +504,7 @@ export const useChatStore = defineStore('chat', () => {
 
   async function draftUserReplies(userNote = '') {
     if (!character.value) return
-    if (streaming.value.active || memoryUpdating.value || replyDraftLoading.value) return
+    if (streaming.value.active || replyDraftLoading.value) return
 
     replyDraftLoading.value = true
     replyDraftError.value = ''
@@ -490,6 +537,7 @@ export const useChatStore = defineStore('chat', () => {
         worldInfoText,
         userNote,
       })
+      ;(payload as Record<string, unknown>).aibar_purpose = 'reply_draft'
       if (!isCurrentRequest()) return
       const reply = await generateReply(payload)
       if (!isCurrentRequest()) return
@@ -575,6 +623,8 @@ export const useChatStore = defineStore('chat', () => {
         persona.description,
         memorySummaryForPrompt,
       )
+      payload.aibar_purpose = options.purpose || 'chat'
+      insufficientPointsAlert.value = null
 
       for await (const evt of generateReplyStream(payload, controller.signal)) {
         if (!isCurrentRequest()) return
@@ -601,6 +651,22 @@ export const useChatStore = defineStore('chat', () => {
       if (!isCurrentRequest()) return
       const aborted = e instanceof Error && e.name === 'AbortError'
       if (!aborted) {
+        if (e instanceof ApiError && e.status === 402) {
+          let available: number | undefined
+          let required: number | undefined
+          try {
+            const parsed = JSON.parse(e.body) as { available?: number; required?: number }
+            if (typeof parsed.available === 'number') available = parsed.available
+            if (typeof parsed.required === 'number') required = parsed.required
+          } catch {
+            // Non-JSON 402 body
+          }
+          insufficientPointsAlert.value = {
+            message: getApiErrorMessage(e, '积分不足，请先兑换额度卡'),
+            available,
+            required,
+          }
+        }
         useUiStore().addToast(
           `生成失败：${getApiErrorMessage(e, '请检查模型配置')}`,
           'error',
@@ -674,6 +740,7 @@ export const useChatStore = defineStore('chat', () => {
       if (existingIdx !== -1) {
         message.swipes = swipes
         message.swipe_id = existingIdx
+        useUiStore().addToast('模型返回了与此前相同的回复', 'info', 2500)
       } else {
         swipes.push(content)
         message.swipes = swipes
@@ -684,8 +751,15 @@ export const useChatStore = defineStore('chat', () => {
       message.swipe_id = 0
     }
 
+    const swipeReasonings: Record<number, string> = { ...(options.swipeReasonings || {}) }
     if (reasoning) {
       message.reasoning = reasoning
+      swipeReasonings[message.swipe_id ?? 0] = reasoning
+    } else if (swipeReasonings[message.swipe_id ?? 0]) {
+      message.reasoning = swipeReasonings[message.swipe_id ?? 0]
+    }
+    if (Object.keys(swipeReasonings).length) {
+      message.swipe_reasonings = swipeReasonings
     }
     if (options.restoreSnapshot?.images?.length) {
       message.images = [...options.restoreSnapshot.images]
@@ -720,7 +794,17 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function regenerateLast() {
-    if (streaming.value.active) return
+    if (streaming.value.active || !messages.value.length) return
+    const lastIdx = messages.value.length - 1
+    const lastMsg = messages.value[lastIdx]
+
+    // 当对话末尾是悬空的用户消息（例如 402 积分不足、网络中断或用户手动删掉了上一条 AI 回复）时，
+    // 直接为这条用户消息补生成新回复，严禁往前 splice 误删开场白或上一轮 AI 消息！
+    if (lastMsg?.role === 'user') {
+      await runGeneration({ updateMemory: true, purpose: 'chat' })
+      return
+    }
+
     const idx = messages.value.map((m) => m.role).lastIndexOf('assistant')
     if (idx === -1) return
 
@@ -730,17 +814,25 @@ export const useChatStore = defineStore('chat', () => {
     if (!oldSwipes.includes(oldContent)) {
       oldSwipes.push(oldContent)
     }
+    const currentSwipeIdx = typeof oldMsg.swipe_id === 'number' ? oldMsg.swipe_id : Math.max(0, oldSwipes.indexOf(oldContent))
+    const swipeReasonings: Record<number, string> = { ...(oldMsg.swipe_reasonings || {}) }
+    if (oldMsg.reasoning && !swipeReasonings[currentSwipeIdx]) {
+      swipeReasonings[currentSwipeIdx] = oldMsg.reasoning
+    }
     const restoreSnapshot: ChatMessage = {
       ...oldMsg,
       swipes: [...oldSwipes],
-      swipe_id: typeof oldMsg.swipe_id === 'number' ? oldMsg.swipe_id : Math.max(0, oldSwipes.indexOf(oldContent)),
+      swipe_id: currentSwipeIdx,
+      ...(Object.keys(swipeReasonings).length ? { swipe_reasonings: swipeReasonings } : {}),
     }
 
     messages.value.splice(idx, 1)
     await runGeneration({
       swipes: oldSwipes,
+      swipeReasonings,
       insertAtIndex: idx,
       restoreSnapshot,
+      purpose: 'regenerate',
     })
   }
 
@@ -767,9 +859,17 @@ export const useChatStore = defineStore('chat', () => {
       ...msg,
       content: msg.swipes[nextIdx],
       swipe_id: nextIdx,
+      reasoning: msg.swipe_reasonings?.[nextIdx],
     }
 
     await persistSafe()
+  }
+
+  function invalidateStaleMemoryOnRollback(affectedIndex: number) {
+    const state = getMemoryState()
+    if (state.messageCount > 0 && affectedIndex < state.messageCount) {
+      writeMemoryState('', 0)
+    }
   }
 
   async function editMessage(index: number, newContent: string) {
@@ -788,6 +888,7 @@ export const useChatStore = defineStore('chat', () => {
       }
     }
     messages.value[index] = next
+    invalidateStaleMemoryOnRollback(index)
     await persistSafe()
   }
 
@@ -795,6 +896,7 @@ export const useChatStore = defineStore('chat', () => {
     if (blockedByStreaming()) return
     if (index < 0 || index >= messages.value.length) return
     messages.value.splice(index, 1)
+    invalidateStaleMemoryOnRollback(index)
     await persistSafe()
   }
 
@@ -864,6 +966,8 @@ export const useChatStore = defineStore('chat', () => {
     loading,
     ready,
     error,
+    autoMemoryEnabled,
+    insufficientPointsAlert,
     memoryUpdating,
     memorySummary,
     memoryUpdatedAt,
@@ -887,6 +991,10 @@ export const useChatStore = defineStore('chat', () => {
     continueLastReply,
     applySwipe,
     clearMemorySummary,
+    saveManualMemorySummary,
+    triggerManualMemoryRefresh,
+    setAutoMemoryEnabled,
+    dismissInsufficientPointsAlert,
     draftUserReplies,
     clearReplyDrafts,
     setSelectedProfileId,

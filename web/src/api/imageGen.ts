@@ -333,6 +333,18 @@ export async function saveGeneratedImage(
   })
 }
 
+export async function uploadLocalImageAsset(
+  dataUrl: string,
+  request: { contextType?: string; contextId?: string } = {},
+): Promise<ImageAsset> {
+  return apiPost<ImageAsset>('/api/aibar/images/save', {
+    image: dataUrl,
+    contextType: request.contextType,
+    contextId: request.contextId,
+    provider: 'upload',
+  })
+}
+
 export async function listImageAssets(contextType?: string, contextId?: string): Promise<ImageAsset[]> {
   const result = await apiPost('/api/aibar/images/list', { contextType, contextId })
   return Array.isArray(result) ? result as ImageAsset[] : []

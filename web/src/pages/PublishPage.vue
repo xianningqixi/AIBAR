@@ -6,7 +6,7 @@ import { useModsStore, type ModItem } from '@/stores/mods'
 import { useUiStore } from '@/stores/ui'
 import { useStoriesStore } from '@/stores/stories'
 import { useCommunityCatalogStore } from '@/stores/communityCatalog'
-import { publishCommunityWork, type CommunityWorkType } from '@/api/community'
+import { getCommunityWork, publishCommunityWork, type CommunityWorkType } from '@/api/community'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppInput from '@/components/ui/AppInput.vue'
@@ -61,22 +61,27 @@ const sourceOptions = computed(() => {
     .map(item => ({ id: item.id, title: item.name }))
 })
 
+let suppressAutoFillOnSourceChange = false
+
 function applySourceDefaults() {
+  if (suppressAutoFillOnSourceChange) return
+  // 发布新版本时若已有原公开标题/简介，不强行用私人原始卡设定覆盖，仅在字段为空时回填
+  const preserveExistingMeta = Boolean(workId.value && form.title.trim())
   if (form.sourceType === 'character') {
     const source = chars.findCharacter(form.sourceId)
-    if (!source) return
+    if (!source || preserveExistingMeta) return
     form.title = source.name
-    form.summary = source.description || source.data?.description || ''
-    form.tags = (source.tags || source.data?.tags || []).join(', ')
+    form.summary = source.browse_summary || source.data?.creator_notes || source.description || source.data?.description || ''
+    form.tags = (source.tags || source.data?.tags || []).slice(0, 8).join(', ')
   } else if (form.sourceType === 'story') {
     const source = stories.value.find(item => item.id === form.sourceId)
-    if (!source) return
+    if (!source || preserveExistingMeta) return
     form.title = source.title
     form.summary = source.summary || source.scenario || ''
-    form.tags = (source.tags || []).join(', ')
+    form.tags = (source.tags || []).slice(0, 8).join(', ')
   } else {
     const source = mods.getMod(form.sourceId)
-    if (!source || source.builtin) return
+    if (!source || source.builtin || preserveExistingMeta) return
     form.title = source.name
     form.summary = source.description
     form.tags = ''
@@ -84,6 +89,7 @@ function applySourceDefaults() {
 }
 
 watch(() => form.sourceType, () => {
+  if (workId.value) return
   form.sourceId = ''
   form.title = ''
   form.summary = ''
@@ -94,8 +100,31 @@ watch(() => form.sourceId, applySourceDefaults)
 async function load() {
   loading.value = true
   try {
-    await Promise.all([chars.load(), storiesStore.load(), mods.load()])
-    if (form.sourceId) applySourceDefaults()
+    const [existingWork] = await Promise.all([
+      workId.value ? getCommunityWork(workId.value).catch(() => null) : Promise.resolve(null),
+      chars.load(),
+      storiesStore.load(),
+      mods.load(),
+    ])
+    if (existingWork) {
+      form.sourceType = existingWork.type
+      form.title = existingWork.title || ''
+      form.summary = existingWork.summary || ''
+      form.tags = (existingWork.tags || []).slice(0, 8).join(', ')
+      if (!form.sourceId) {
+        const matched = sourceOptions.value.find(opt => opt.title === existingWork.title)
+          || (existingWork.preview?.characterName
+            ? sourceOptions.value.find(opt => opt.title === existingWork.preview?.characterName)
+            : undefined)
+        if (matched) {
+          suppressAutoFillOnSourceChange = true
+          form.sourceId = matched.id
+          suppressAutoFillOnSourceChange = false
+        }
+      }
+    } else if (form.sourceId) {
+      applySourceDefaults()
+    }
   } catch (e: unknown) {
     // 来源下拉为空时用户需要知道是加载失败而不是没有可发布内容
     ui.addToast(`发布来源加载失败：${getApiErrorMessage(e)}`, 'error')
@@ -106,7 +135,12 @@ async function load() {
 
 async function submit() {
   if (!form.sourceId || !form.title.trim()) {
-    ui.addToast('请选择私人来源并填写标题', 'warning')
+    ui.addToast('请选择私人来源并填写公开标题', 'warning')
+    return
+  }
+  const parsedTags = parseTags(form.tags)
+  if (parsedTags.length > 8) {
+    ui.addToast('标签最多支持 8 个，请精简后再发布', 'warning')
     return
   }
   publishing.value = true
@@ -118,7 +152,7 @@ async function submit() {
       workId: workId.value || undefined,
       title: form.title.trim(),
       summary: form.summary.trim(),
-      tags: parseTags(form.tags),
+      tags: parsedTags,
       versionNote: form.versionNote.trim(),
     })
     catalog.markStale()
@@ -182,7 +216,9 @@ onMounted(load)
 
         <div class="flex items-center justify-end gap-3">
           <AppButton variant="ghost" @click="router.back()">取消</AppButton>
-          <AppButton type="submit" :loading="publishing || loading" :disabled="publishing || loading">发布不可变版本</AppButton>
+          <AppButton type="submit" :loading="publishing || loading" :disabled="publishing || loading">
+            {{ workId ? '发布新版本' : '发布到社区' }}
+          </AppButton>
         </div>
       </form>
     </main>
