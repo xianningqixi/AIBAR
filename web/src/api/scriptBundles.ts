@@ -98,6 +98,47 @@ export interface ScriptBundleBatchResultItem {
   error?: string
 }
 
+export interface ScriptSourceListItem {
+  appId: string
+  title: string
+  summary: string
+  authorName: string
+  tags: string[]
+  coverUrl: string
+  sourceUrl: string
+}
+
+export type FetchScriptSourceResponse =
+  | {
+    status: 'ok'
+    kind: 'single'
+    sourceUrl: string
+    appId: string
+    title: string
+    authorName: string
+    summary: string
+    tags: string[]
+    coverDataUrl: string
+    rawNotes: string
+  }
+  | {
+    status: 'ok'
+    kind: 'list'
+    sourceUrl: string
+    title: string
+    items: ScriptSourceListItem[]
+  }
+  | {
+    status: 'requires_paste'
+    sourceUrl: string
+    appId: string
+    reason: string
+  }
+
+export function fetchScriptSourceUrl(url: string): Promise<FetchScriptSourceResponse> {
+  return apiPost('/api/aibar/script-bundles/fetch-source', { url })
+}
+
 export function installScriptBundle(input: ScriptBundleInstallInput): Promise<ScriptBundleInstallResult> {
   return apiPost('/api/aibar/script-bundles/install', input)
 }
