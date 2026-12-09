@@ -14,7 +14,7 @@ const props = withDefaults(defineProps<{
   sticky?: boolean
   // 标题字号：默认 text-base，详情页传入 text-lg 更突出内容名
   titleClass?: string
-  // 与页面正文的 mx-auto max-w-* 容器保持一致，避免标题与内容错位
+  // 与页面正文的左对齐工作区容器宽度保持一致，确保宽屏下标题、操作按钮与正文卡片零错位
   width?: '4xl' | '5xl' | '6xl' | 'page'
 }>(), {
   showBack: true,
@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
   mobileActionsBelow: false,
   sticky: true,
   titleClass: 'text-lg md:text-xl',
-  width: '6xl',
+  width: 'page',
 })
 
 const emit = defineEmits<{
@@ -33,10 +33,10 @@ const router = useRouter()
 
 const maxWidthClass = computed(() => {
   const map: Record<string, string> = {
-    '4xl': 'max-w-4xl',
+    '4xl': 'max-w-5xl',
     '5xl': 'max-w-5xl',
     '6xl': 'max-w-6xl',
-    page: 'max-w-none',
+    page: 'max-w-[1680px]',
   }
   return map[props.width]
 })
@@ -70,40 +70,38 @@ function goBack() {
       sticky ? 'sticky top-0' : '',
     ]"
   >
-    <div :class="width === 'page' ? 'page-shell !py-0' : 'px-5 md:px-8 lg:px-10'">
-      <!-- 桌面保持 h-16；移动端可将较多的操作按钮放在标题下方 -->
-      <div :class="[
-        'mx-auto flex items-center gap-3',
-        mobileActionsBelow ? 'min-h-16 flex-wrap py-3 md:h-16 md:flex-nowrap md:py-0' : 'h-16',
-        maxWidthClass,
+    <!-- 统一与 .page-shell / .page-shell-narrow 完全一致的左对齐与水平内边距，宽屏绝不居中漂移 -->
+    <div :class="[
+      'flex w-full items-center gap-3 px-4 sm:px-6 md:px-8 lg:px-10',
+      mobileActionsBelow ? 'min-h-16 flex-wrap py-3 md:h-16 md:flex-nowrap md:py-0' : 'h-16',
+      maxWidthClass,
+    ]">
+      <slot name="breadcrumb" />
+      <button
+        v-if="showBack"
+        :class="[
+          'inline-flex shrink-0 items-center gap-1.5 text-ink-secondary hover:text-ink-primary px-2 py-1.5 -ml-2 rounded-lg transition-colors hover:bg-ink-primary/5',
+          mobileOnlyBack ? 'md:hidden' : '',
+        ]"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+        </svg>
+        <span class="text-sm">返回</span>
+      </button>
+      <div class="flex-1 min-w-0">
+        <!-- 超长时显示完整名称 tooltip -->
+        <h1 :title="title" :class="['font-semibold text-ink-primary truncate leading-tight', titleClass]">{{ title }}</h1>
+        <!-- 副标题只占一行，标题栏高度恒定 -->
+        <p v-if="subtitle" :title="subtitle" class="mt-1 text-xs text-ink-muted truncate leading-tight">{{ subtitle }}</p>
+      </div>
+      <div v-if="$slots.actions" :class="[
+        'flex shrink-0 items-center gap-2',
+        mobileActionsBelow ? 'w-full flex-wrap justify-end md:w-auto md:flex-nowrap' : '',
       ]">
-        <slot name="breadcrumb" />
-        <button
-          v-if="showBack"
-          :class="[
-            'inline-flex shrink-0 items-center gap-1.5 text-ink-secondary hover:text-ink-primary px-2 py-1.5 -ml-2 rounded-lg transition-colors hover:bg-ink-primary/5',
-            mobileOnlyBack ? 'md:hidden' : '',
-          ]"
-          aria-label="返回"
-          @click="goBack"
-        >
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-          </svg>
-          <span class="text-sm">返回</span>
-        </button>
-        <div class="flex-1 min-w-0">
-          <!-- 超长时显示完整名称 tooltip -->
-          <h1 :title="title" :class="['font-semibold text-ink-primary truncate leading-tight', titleClass]">{{ title }}</h1>
-          <!-- 副标题只占一行，标题栏高度恒定 -->
-          <p v-if="subtitle" :title="subtitle" class="mt-1 text-xs text-ink-muted truncate leading-tight">{{ subtitle }}</p>
-        </div>
-        <div v-if="$slots.actions" :class="[
-          'flex shrink-0 items-center gap-2',
-          mobileActionsBelow ? 'w-full flex-wrap justify-end md:w-auto md:flex-nowrap' : '',
-        ]">
-          <slot name="actions" />
-        </div>
+        <slot name="actions" />
       </div>
     </div>
   </header>

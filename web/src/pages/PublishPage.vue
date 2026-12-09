@@ -170,8 +170,8 @@ onMounted(load)
 
 <template>
   <div class="min-h-[100dvh] bg-bg">
-    <AppPageHeader :title="workId ? '发布新版本' : '发布作品'" back-to="/hub" width="4xl" />
-    <main class="mx-auto max-w-4xl px-5 py-6 md:px-8 lg:px-10">
+    <AppPageHeader :title="workId ? '发布新版本' : '发布作品'" back-to="/hub" width="5xl" />
+    <main class="page-shell-narrow animate-fade-in-up">
       <form class="space-y-6" @submit.prevent="submit">
         <AppCard padding="lg">
           <h2 class="mb-3 text-base font-semibold text-ink-primary">选择私人来源</h2>

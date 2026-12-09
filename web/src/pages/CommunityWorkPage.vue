@@ -438,6 +438,7 @@ onBeforeUnmount(() => { pageEpoch += 1 })
       :subtitle="work ? `作者 ${work.authorName}` : ''"
       back-to="/hub"
       mobile-actions-below
+      width="page"
     >
       <template #actions>
         <template v-if="work && (isOwner || session.isAdmin)">
@@ -450,8 +451,8 @@ onBeforeUnmount(() => { pageEpoch += 1 })
       </template>
     </AppPageHeader>
 
-    <div v-if="loading" class="py-20"><AppSpinner size="lg" /></div>
-    <main v-else-if="work" class="mx-auto max-w-6xl px-5 py-6 md:px-8 lg:px-10 space-y-6">
+    <div v-if="loading" class="page-shell flex justify-center py-20"><AppSpinner size="lg" /></div>
+    <main v-else-if="work" class="page-shell space-y-6 animate-fade-in-up">
       <div v-if="work.status === 'hidden'" class="rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-sm text-warning-strong" role="status">
         该作品已下架，仅作者和管理员可见。
       </div>

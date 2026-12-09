@@ -108,8 +108,8 @@ onMounted(loadBilling)
 
 <template>
   <div class="min-h-[100dvh] bg-bg">
-    <AppPageHeader title="我的账号" :show-back="false" width="4xl" />
-    <main class="mx-auto max-w-4xl space-y-6 px-5 py-6 md:px-8 lg:px-10">
+    <AppPageHeader title="我的账号" subtitle="积分余额、额度兑换与账号安全" :show-back="false" width="page" />
+    <main class="page-shell space-y-6 animate-fade-in-up">
       <AppCard padding="md" class="flex flex-wrap items-center justify-between gap-4">
         <div class="flex min-w-0 items-center gap-4">
           <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-xl font-semibold text-white">
@@ -158,76 +158,89 @@ onMounted(loadBilling)
         </button>
       </div>
 
-      <AppCard v-if="session.user && !session.user.password" padding="md" tone="warning"
-        title="安全提醒"
-        description="当前账号没有密码。开放给其他人访问前，请先设置密码。"
-      />
-
-      <AppCard padding="md" class="space-y-6">
-        <div class="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p class="text-xs font-medium text-ink-muted">可用积分</p>
-            <p class="mt-1 text-3xl font-semibold tabular-nums text-ink-primary">{{ formatPoints(billing.available) }}</p>
-          </div>
-          <div class="text-right text-xs text-ink-muted">
-            <p>总余额 {{ formatPoints(billing.balance) }}</p>
-            <p v-if="billing.hasHeldPoints" class="mt-1">生成中冻结 {{ formatPoints(billing.held) }}</p>
-          </div>
-        </div>
-        <!-- 兑换码是一行短表单，限制在舒适宽度内 -->
-        <form class="mt-6 flex max-w-2xl flex-col gap-3 sm:flex-row sm:items-center" @submit.prevent="redeem">
-          <AppInput v-model="redeemCode" class="min-w-0 flex-1" autocomplete="off" placeholder="输入管理员发放的额度卡兑换码" />
-          <AppButton type="submit" class="w-full sm:w-auto" :loading="redeeming">兑换积分</AppButton>
-        </form>
-        <div class="mt-6">
-          <div class="mb-3 flex items-center justify-between">
-            <h2 class="text-sm font-semibold text-ink-primary">最近积分明细</h2>
-            <span class="text-xs text-ink-muted">共 {{ billing.ledger.length }} 条</span>
-          </div>
-          <div v-if="billing.ledger.length" class="divide-y divide-border-subtle border-y border-border-subtle">
-            <div v-for="entry in paginatedLedger" :key="entry.id" class="flex items-center gap-4 py-3 text-sm">
-              <div class="min-w-0 flex-1">
-                <p class="truncate font-medium text-ink-primary">{{ ledgerLabel(entry) }}</p>
-                <p class="mt-1 text-xs text-ink-muted">{{ formatDateTime(entry.createdAt) }} · 余额 {{ formatPoints(entry.balanceAfter) }}{{ ledgerTokenHint(entry.detail) }}</p>
-              </div>
-              <span class="shrink-0 font-semibold tabular-nums" :class="entry.delta >= 0 ? 'text-success' : 'text-ink-primary'">
-                {{ entry.delta >= 0 ? '+' : '' }}{{ formatPoints(entry.delta) }}
-              </span>
+      <div class="grid items-start gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,1fr)]">
+        <AppCard padding="md" class="space-y-6">
+          <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p class="text-xs font-medium text-ink-muted">可用积分</p>
+              <p class="mt-1 text-3xl font-semibold tabular-nums text-ink-primary">{{ formatPoints(billing.available) }}</p>
+            </div>
+            <div class="text-right text-xs text-ink-muted">
+              <p>总余额 {{ formatPoints(billing.balance) }}</p>
+              <p v-if="billing.hasHeldPoints" class="mt-1">生成中冻结 {{ formatPoints(billing.held) }}</p>
             </div>
           </div>
-          <p v-else class="py-5 text-sm text-ink-muted">暂无积分变动。</p>
-          <div v-if="ledgerTotalPages > 1" class="mt-3 flex items-center justify-end gap-2">
-            <AppButton size="sm" variant="secondary" :disabled="ledgerPage <= 1" @click="ledgerPage--">上一页</AppButton>
-            <span class="text-xs text-ink-muted">{{ ledgerPage }} / {{ ledgerTotalPages }}</span>
-            <AppButton size="sm" variant="secondary" :disabled="ledgerPage >= ledgerTotalPages" @click="ledgerPage++">下一页</AppButton>
+          <!-- 兑换码是一行短表单，限制在舒适宽度内 -->
+          <form class="mt-6 flex max-w-2xl flex-col gap-3 sm:flex-row sm:items-center" @submit.prevent="redeem">
+            <AppInput v-model="redeemCode" class="min-w-0 flex-1" autocomplete="off" placeholder="输入管理员发放的额度卡兑换码" />
+            <AppButton type="submit" class="w-full sm:w-auto" :loading="redeeming">兑换积分</AppButton>
+          </form>
+          <div class="mt-6">
+            <div class="mb-3 flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-ink-primary">最近积分明细</h2>
+              <span class="text-xs text-ink-muted">共 {{ billing.ledger.length }} 条</span>
+            </div>
+            <div v-if="billing.ledger.length" class="divide-y divide-border-subtle border-y border-border-subtle">
+              <div v-for="entry in paginatedLedger" :key="entry.id" class="flex items-center gap-4 py-3 text-sm">
+                <div class="min-w-0 flex-1">
+                  <p class="truncate font-medium text-ink-primary">{{ ledgerLabel(entry) }}</p>
+                  <p class="mt-1 text-xs text-ink-muted">{{ formatDateTime(entry.createdAt) }} · 余额 {{ formatPoints(entry.balanceAfter) }}{{ ledgerTokenHint(entry.detail) }}</p>
+                </div>
+                <span class="shrink-0 font-semibold tabular-nums" :class="entry.delta >= 0 ? 'text-success' : 'text-ink-primary'">
+                  {{ entry.delta >= 0 ? '+' : '' }}{{ formatPoints(entry.delta) }}
+                </span>
+              </div>
+            </div>
+            <p v-else class="py-5 text-sm text-ink-muted">暂无积分变动。</p>
+            <div v-if="ledgerTotalPages > 1" class="mt-3 flex items-center justify-end gap-2">
+              <AppButton size="sm" variant="secondary" :disabled="ledgerPage <= 1" @click="ledgerPage--">上一页</AppButton>
+              <span class="text-xs text-ink-muted">{{ ledgerPage }} / {{ ledgerTotalPages }}</span>
+              <AppButton size="sm" variant="secondary" :disabled="ledgerPage >= ledgerTotalPages" @click="ledgerPage++">下一页</AppButton>
+            </div>
           </div>
+        </AppCard>
+
+        <div class="space-y-6">
+          <AppCard
+            v-if="session.user && !session.user.password"
+            padding="md"
+            tone="warning"
+            title="安全提醒"
+            description="当前账号没有密码。开放给其他人访问前，请先设置密码。"
+          />
+
+          <AppCard padding="md">
+            <h2 class="mb-3 text-base font-semibold text-ink-primary">修改密码</h2>
+            <form class="space-y-4" @submit.prevent="savePassword">
+              <AppFormField v-if="session.user?.password" label="当前密码" required>
+                <AppInput v-model="password.current" type="password" autocomplete="current-password" />
+              </AppFormField>
+              <div class="grid gap-4 sm:grid-cols-2">
+                <AppFormField label="新密码" required>
+                  <AppInput v-model="password.next" type="password" autocomplete="new-password" />
+                </AppFormField>
+                <AppFormField label="确认新密码" required>
+                  <AppInput v-model="password.confirm" type="password" autocomplete="new-password" />
+                </AppFormField>
+              </div>
+              <div class="flex items-center justify-end gap-3">
+                <AppButton type="submit" :loading="saving">更新密码</AppButton>
+              </div>
+            </form>
+          </AppCard>
+
+          <AppCard padding="md" class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-semibold text-ink-primary">账号会话</h2>
+              <p class="mt-0.5 text-xs text-ink-muted">切换账号或离开公用设备时可安全退出当前会话。</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <AppButton v-if="session.isAdmin" size="sm" variant="secondary" @click="router.push('/admin')">管理后台</AppButton>
+              <AppButton size="sm" variant="danger" @click="logout">退出登录</AppButton>
+            </div>
+          </AppCard>
         </div>
-      </AppCard>
-
-      <AppCard padding="md">
-        <h2 class="mb-3 text-base font-semibold text-ink-primary">修改密码</h2>
-        <form class="max-w-2xl space-y-4" @submit.prevent="savePassword">
-          <AppFormField v-if="session.user?.password" label="当前密码" required>
-            <AppInput v-model="password.current" type="password" autocomplete="current-password" />
-          </AppFormField>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <AppFormField label="新密码" required>
-              <AppInput v-model="password.next" type="password" autocomplete="new-password" />
-            </AppFormField>
-            <AppFormField label="确认新密码" required>
-              <AppInput v-model="password.confirm" type="password" autocomplete="new-password" />
-            </AppFormField>
-          </div>
-          <div class="flex items-center justify-end gap-3">
-            <AppButton type="submit" :loading="saving">更新密码</AppButton>
-          </div>
-        </form>
-      </AppCard>
-
-      <AppCard padding="md" class="flex flex-wrap items-center justify-end gap-3">
-        <AppButton v-if="session.isAdmin" variant="secondary" @click="router.push('/admin')">管理后台</AppButton>
-        <AppButton variant="danger" @click="logout">退出登录</AppButton>
-      </AppCard>
+      </div>
     </main>
   </div>
 </template>

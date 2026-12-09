@@ -147,6 +147,7 @@ onMounted(async () => {
       back-to="/browse"
       mobile-only-back
       mobile-actions-below
+      width="page"
     >
       <template #actions>
         <AppButton variant="secondary" size="sm" :loading="importing" @click="triggerImport">
@@ -159,7 +160,7 @@ onMounted(async () => {
 
     <LibrarySubNav />
 
-    <main class="mx-auto w-full max-w-6xl flex-1 space-y-6 px-5 py-6 animate-fade-in-up md:px-8 lg:px-10">
+    <main class="page-shell flex-1 space-y-6 animate-fade-in-up">
       <div class="flex flex-wrap items-center gap-3">
         <div class="min-w-0 max-w-md flex-1">
           <SearchInput v-model="filter" placeholder="过滤故事标题 / 简介 / 绑定角色 / 标签" />

@@ -366,6 +366,7 @@ onBeforeUnmount(() => {
       title="社区"
       subtitle="角色卡、故事与提示词"
       :show-back="false"
+      width="page"
     >
       <template #actions>
         <AppButton v-if="source === 'community'" size="sm" variant="secondary" @click="router.push('/publish')">发布作品</AppButton>
@@ -461,7 +462,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else>
-        <div class="mx-auto max-w-3xl">
+        <div class="max-w-4xl">
           <AppCard padding="lg">
             <div class="space-y-4">
               <div>

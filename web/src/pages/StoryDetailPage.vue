@@ -280,18 +280,18 @@ onMounted(loadData)
 <template>
   <div class="min-h-[100dvh] bg-bg">
     <!-- 开始故事只保留 hero 中的主按钮，避免与标题栏重复 -->
-    <AppPageHeader :title="story?.title || '故事卡详情'" subtitle="故事卡" back-to="/browse?tab=stories" width="4xl">
+    <AppPageHeader :title="story?.title || '故事卡详情'" subtitle="故事卡" back-to="/browse?tab=stories" width="5xl">
       <template #actions>
         <AppButton v-if="story" size="sm" variant="secondary" @click="router.push(`/story/${encodeURIComponent(story.id)}/edit`)">编辑</AppButton>
         <AppButton v-if="story" size="sm" variant="secondary" @click="router.push({ path: '/publish', query: { type: 'story', sourceId: story.id } })">发布</AppButton>
       </template>
     </AppPageHeader>
 
-    <div v-if="loading" class="flex justify-center py-16">
+    <div v-if="loading" class="page-shell-narrow flex justify-center py-16">
       <AppSpinner size="lg" />
     </div>
 
-    <main v-else-if="story" class="max-w-4xl mx-auto px-5 py-6 md:px-8 lg:px-10 space-y-4 animate-fade-in-up">
+    <main v-else-if="story" class="page-shell-narrow space-y-4 animate-fade-in-up">
       <section class="relative overflow-hidden rounded-2xl ring-1 ring-border-subtle bg-hero-radial">
         <div
           v-if="storyHeroImage"

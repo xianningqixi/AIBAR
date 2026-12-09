@@ -436,7 +436,7 @@ onBeforeUnmount(() => {
     <AppPageHeader
       :title="pageTitle"
       :back-to="backTo"
-      width="4xl"
+      width="6xl"
     >
       <template #actions>
         <AppButton variant="gradient" :loading="loading" @click="save">
@@ -445,10 +445,10 @@ onBeforeUnmount(() => {
       </template>
     </AppPageHeader>
 
-    <main class="mx-auto max-w-4xl space-y-6 px-5 py-6 animate-fade-in-up md:px-8 lg:px-10 lg:grid lg:grid-cols-[220px_1fr] lg:gap-8">
+    <main class="page-shell-wide space-y-6 animate-fade-in-up lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8 lg:space-y-0">
       <!-- 桌面端章节导航 -->
       <nav class="hidden lg:block">
-        <div class="sticky top-24 space-y-1">
+        <div class="sticky top-20 space-y-1">
           <button
             v-for="section in editorSections"
             :key="section.id"

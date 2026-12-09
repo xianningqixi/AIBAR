@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{
   tone?: 'default' | 'sunken' | 'glow' | 'warning'
   collapsible?: boolean
   title?: string
+  description?: string
   defaultOpen?: boolean
 }>(), {
   defaultOpen: true,
@@ -58,6 +59,22 @@ const hoverClass = computed(() =>
     v-else
     :class="['rounded-xl border', surfaceClass, paddingClass, hoverClass]"
   >
+    <div v-if="title || description" :class="$slots.default ? 'mb-3' : ''">
+      <h3
+        v-if="title"
+        class="text-sm font-semibold"
+        :class="tone === 'warning' ? 'text-warning-strong' : 'text-ink-primary'"
+      >
+        {{ title }}
+      </h3>
+      <p
+        v-if="description"
+        class="text-xs leading-relaxed"
+        :class="[title ? 'mt-1' : '', tone === 'warning' ? 'text-ink-secondary' : 'text-ink-muted']"
+      >
+        {{ description }}
+      </p>
+    </div>
     <slot />
   </component>
 </template>

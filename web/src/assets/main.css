@@ -134,7 +134,15 @@
 
 @layer components {
   .page-shell {
-    @apply mx-auto w-full max-w-[1800px] px-4 py-4 md:px-6 md:py-5 lg:px-8;
+    @apply w-full max-w-[1680px] px-4 py-5 sm:px-6 md:px-8 md:py-6 lg:px-10;
+  }
+
+  .page-shell-wide {
+    @apply w-full max-w-6xl px-4 py-5 sm:px-6 md:px-8 md:py-6 lg:px-10;
+  }
+
+  .page-shell-narrow {
+    @apply w-full max-w-5xl px-4 py-5 sm:px-6 md:px-8 md:py-6 lg:px-10;
   }
 
   .resource-grid {
