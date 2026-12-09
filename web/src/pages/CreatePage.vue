@@ -148,6 +148,7 @@ onMounted(async () => {
       subtitle="从一句想法开始，做成角色卡或故事开局"
       back-to="/browse"
       mobile-only-back
+      width="page"
     >
       <template #actions>
         <AppButton size="sm" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
@@ -155,8 +156,7 @@ onMounted(async () => {
       </template>
     </AppPageHeader>
 
-    <main class="w-full flex-1 px-5 py-6 md:px-8 lg:px-10">
-      <div class="mx-auto max-w-6xl space-y-6 animate-fade-in-up">
+    <main class="page-shell space-y-6 animate-fade-in-up">
         <!-- 创建向导：类型 + 方式 + 说明 + 主操作集中在一张卡里 -->
         <section class="rounded-2xl bg-surface p-5 ring-1 ring-border-subtle md:p-6">
           <div class="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
@@ -287,7 +287,6 @@ onMounted(async () => {
             </div>
           </div>
         </section>
-      </div>
     </main>
   </div>
 </template>

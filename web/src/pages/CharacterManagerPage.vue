@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <AppPageHeader title="角色库" :subtitle="`${chars.characters.length} 个私人角色`" back-to="/browse" mobile-only-back mobile-actions-below>
+    <AppPageHeader title="角色库" :subtitle="`${chars.characters.length} 个私人角色`" back-to="/browse" mobile-only-back mobile-actions-below width="page">
       <template #actions>
         <AppButton variant="secondary" size="sm" :disabled="importing" @click="importCards">
           {{ importing ? `导入 ${importProgress.done}/${importProgress.total}` : '本地导入' }}
@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
 
     <LibrarySubNav />
 
-    <main class="mx-auto max-w-6xl space-y-6 px-5 py-6 animate-fade-in-up md:px-8 lg:px-10">
+    <main class="page-shell space-y-6 animate-fade-in-up">
       <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
         <span class="text-sm text-ink-secondary">总数 <span class="ml-1 font-semibold tabular-nums text-ink-primary">{{ chars.characters.length }}</span></span>
         <span class="text-sm text-ink-secondary">收藏 <span class="ml-1 font-semibold tabular-nums text-accent-300">{{ favoriteCount }}</span></span>

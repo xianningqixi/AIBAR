@@ -17,10 +17,10 @@ function isActive(key: string): boolean {
 
 <template>
   <nav
-    class="border-b border-border-subtle bg-surface/50 px-5 md:px-8 lg:px-10"
+    class="border-b border-border-subtle bg-surface/50"
     aria-label="资料库分类切换"
   >
-    <div class="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div class="flex w-full max-w-[1680px] items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6 md:px-8 lg:px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <RouterLink
         v-for="item in items"
         :key="item.key"

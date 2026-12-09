@@ -359,7 +359,7 @@ function inheritCharacterCover() {
 
 <template>
   <div class="min-h-[100dvh] bg-bg">
-    <AppPageHeader :title="pageTitle" :back-to="backTo" width="4xl">
+    <AppPageHeader :title="pageTitle" :back-to="backTo" width="5xl">
       <template #actions>
         <AppButton variant="gradient" :loading="submitting" @click="saveHandler">
           {{ isEdit ? '更新故事卡' : '保存故事卡' }}
@@ -367,11 +367,11 @@ function inheritCharacterCover() {
       </template>
     </AppPageHeader>
 
-    <div v-if="loadingStory" class="flex justify-center py-16">
+    <div v-if="loadingStory" class="page-shell-narrow flex justify-center py-16">
       <AppSpinner size="lg" />
     </div>
 
-    <main v-else class="max-w-4xl mx-auto px-5 py-6 md:px-8 lg:px-10 space-y-4 animate-fade-in-up">
+    <main v-else class="page-shell-narrow space-y-4 animate-fade-in-up">
       <section class="relative overflow-hidden rounded-2xl ring-1 ring-border-subtle bg-hero-radial">
         <div class="absolute -top-12 -right-12 h-56 w-56 rounded-full bg-accent-500/15 blur-2xl pointer-events-none" />
         <div class="absolute -bottom-16 -left-8 h-56 w-56 rounded-full bg-brand-500/10 blur-2xl pointer-events-none" />

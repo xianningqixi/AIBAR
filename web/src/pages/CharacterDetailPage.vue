@@ -332,14 +332,14 @@ onMounted(loadData)
       :title="character?.name || '角色详情'"
       :subtitle="character ? characterSubtitle(character) : ''"
       back-to="/browse"
-      width="4xl"
+      width="5xl"
     />
 
-    <div v-if="loading" class="flex justify-center py-16">
+    <div v-if="loading" class="page-shell-narrow flex justify-center py-16">
       <AppSpinner size="lg" />
     </div>
 
-    <main v-else-if="character" class="mx-auto max-w-4xl space-y-6 px-5 py-6 animate-fade-in-up md:px-8 lg:px-10">
+    <main v-else-if="character" class="page-shell-narrow space-y-6 animate-fade-in-up">
       <!-- hero：背景卡 + 操作主次 -->
       <section class="relative overflow-hidden rounded-2xl bg-surface ring-1 ring-border-subtle shadow-sm">
         <div

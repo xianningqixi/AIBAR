@@ -25,6 +25,7 @@ import { formatDateTime } from '@/lib/format'
 import { useSessionStore } from '@/stores/session'
 import { useUiStore } from '@/stores/ui'
 import AppButton from '@/components/ui/AppButton.vue'
+import AppCard from '@/components/ui/AppCard.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
@@ -311,7 +312,7 @@ watch(
 
 <template>
   <div class="min-h-[100dvh] bg-bg">
-    <AppPageHeader title="管理后台" subtitle="账号审核、邀请码与积分额度卡" back-to="/account" mobile-actions-below>
+    <AppPageHeader title="管理后台" subtitle="账号审核、邀请码与积分额度卡" back-to="/account" mobile-only-back mobile-actions-below width="page">
       <template #actions>
         <AppButton size="sm" variant="secondary" @click="router.push('/settings')">
           模型 / 图像 / 语音设置
@@ -321,11 +322,15 @@ watch(
         </AppButton>
       </template>
     </AppPageHeader>
-    <div v-if="session.isAdmin && accountLoading && pointLoading && !overview && !pointOverview" class="py-20"><AppSpinner size="lg" /></div>
-    <main v-else-if="session.isAdmin" class="mx-auto max-w-6xl space-y-6 px-5 py-6 md:px-8 lg:px-10">
-      <div class="sticky top-16 z-20 -mx-5 mb-2 border-b border-border bg-bg/95 px-5 py-2 backdrop-blur md:-mx-8 md:px-8 lg:-mx-10 lg:px-10">
+
+    <div v-if="session.isAdmin" class="sticky top-16 z-10 border-b border-border-subtle bg-bg/95 backdrop-blur">
+      <div class="w-full max-w-[1680px] px-4 py-2.5 sm:px-6 md:px-8 lg:px-10">
         <AppSegmentedControl v-model="activeSection" :options="adminSections" @update:model-value="scrollToAdminSection" />
       </div>
+    </div>
+
+    <div v-if="session.isAdmin && accountLoading && pointLoading && !overview && !pointOverview" class="page-shell flex justify-center py-20"><AppSpinner size="lg" /></div>
+    <main v-else-if="session.isAdmin" class="page-shell space-y-8 animate-fade-in-up">
 
       <section v-if="accountError" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger-soft px-4 py-3">
         <p class="text-sm text-danger-strong">账号数据加载失败：{{ accountError }}</p>
@@ -338,26 +343,28 @@ watch(
       <section v-if="accountLoading && !overview" class="py-10"><AppSpinner /></section>
 
       <section v-if="overview" id="admin-pending" class="scroll-mt-28">
-        <div class="mb-4 flex items-end justify-between gap-4 border-b border-border-subtle pb-3">
-          <div><h2 class="text-lg font-semibold text-ink-primary">待审核申请</h2><p class="mt-1 text-sm text-ink-muted">{{ pending.length }} 条待处理</p></div>
+        <div class="mb-3 flex items-end justify-between gap-4">
+          <div><h2 class="text-lg font-semibold text-ink-primary">待审核申请</h2><p class="mt-0.5 text-sm text-ink-muted">{{ pending.length }} 条待处理</p></div>
         </div>
-        <div v-if="pending.length" class="divide-y divide-border-subtle">
-          <div v-for="item in pending" :key="item.id" class="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
+        <AppCard v-if="pending.length" padding="none" class="divide-y divide-border-subtle">
+          <div v-for="item in pending" :key="item.id" class="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center">
             <div class="min-w-0 flex-1">
               <p class="font-medium text-ink-primary">{{ item.name }} <span class="font-normal text-ink-muted">@{{ item.handle }}</span></p>
               <p class="mt-1 text-xs text-ink-muted">{{ formatDateTime(item.createdAt) }} · {{ item.id }}</p>
             </div>
             <div class="flex gap-2"><AppButton size="sm" @click="review(item.id, 'approve')">批准</AppButton><AppButton size="sm" variant="danger" @click="review(item.id, 'reject')">拒绝</AppButton></div>
           </div>
-        </div>
-        <p v-else class="py-8 text-sm text-ink-muted">当前没有待审核申请。</p>
+        </AppCard>
+        <AppCard v-else padding="md">
+          <p class="text-sm text-ink-muted">当前没有待审核申请。</p>
+        </AppCard>
       </section>
 
       <section id="admin-credits" class="scroll-mt-28">
-        <div class="mb-4 flex items-end justify-between gap-4 border-b border-border-subtle pb-3">
+        <div class="mb-3 flex items-end justify-between gap-4">
           <div>
             <h2 class="text-lg font-semibold text-ink-primary">积分额度卡</h2>
-            <p class="mt-1 text-sm text-ink-muted">兑换码只在生成后显示一次，复制后私下发给用户。</p>
+            <p class="mt-0.5 text-sm text-ink-muted">兑换码只在生成后显示一次，复制后私下发给用户。</p>
           </div>
         </div>
         <form class="space-y-4" @submit.prevent="makeCreditCodes">
@@ -382,9 +389,9 @@ watch(
             <code v-for="card in latestCreditCodes" :key="card.id" class="block break-all text-sm font-semibold text-success-strong">{{ card.code }}</code>
           </div>
         </div>
-        <div v-if="pointLoading && !pointOverview" class="py-8"><AppSpinner /></div>
-        <div v-else-if="pointOverview" class="mt-4 divide-y divide-border-subtle border-y border-border-subtle">
-          <div v-for="card in pointOverview.cards" :key="card.id" class="flex items-center gap-4 py-3 text-sm">
+        <div v-if="pointLoading && !pointOverview" class="flex justify-center py-8"><AppSpinner /></div>
+        <AppCard v-else-if="pointOverview && pointOverview.cards.length" padding="none" class="mt-4 divide-y divide-border-subtle">
+          <div v-for="card in pointOverview.cards" :key="card.id" class="flex items-center gap-4 px-4 py-3 text-sm">
             <div class="min-w-0 flex-1">
               <p class="font-medium text-ink-primary">{{ card.label || '未命名额度卡' }} · {{ formatPoints(card.amount) }} 积分</p>
               <p class="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -406,12 +413,12 @@ watch(
               {{ card.enabled ? '停用' : '启用' }}
             </AppButton>
           </div>
-        </div>
+        </AppCard>
       </section>
 
       <section v-if="overview" id="admin-invites" class="scroll-mt-28">
-        <div class="mb-4 flex items-end justify-between gap-4 border-b border-border-subtle pb-3">
-          <div><h2 class="text-lg font-semibold text-ink-primary">邀请码</h2><p class="mt-1 text-sm text-ink-muted">使用有效邀请码注册将自动通过审核。</p></div>
+        <div class="mb-3 flex items-end justify-between gap-4">
+          <div><h2 class="text-lg font-semibold text-ink-primary">邀请码</h2><p class="mt-0.5 text-sm text-ink-muted">使用有效邀请码注册将自动通过审核。</p></div>
         </div>
         <form class="space-y-4" @submit.prevent="makeInvite">
           <AppCard padding="md">
@@ -429,8 +436,8 @@ watch(
           <code class="min-w-0 flex-1 break-all text-sm font-semibold text-success-strong">{{ latestInvite.code }}</code>
           <AppButton size="sm" variant="secondary" @click="copyCode">复制</AppButton>
         </div>
-        <div class="mt-4 divide-y divide-border-subtle border-y border-border-subtle">
-          <div v-for="invite in overview.invites" :key="invite.id" class="flex items-center gap-4 py-3 text-sm">
+        <AppCard v-if="overview.invites.length" padding="none" class="mt-4 divide-y divide-border-subtle">
+          <div v-for="invite in overview.invites" :key="invite.id" class="flex items-center gap-4 px-4 py-3 text-sm">
             <div class="min-w-0 flex-1">
               <p class="font-medium text-ink-primary">{{ invite.label || '未命名邀请码' }}</p>
               <p class="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -444,13 +451,13 @@ watch(
             </div>
             <AppButton size="sm" :variant="invite.enabled ? 'danger' : 'secondary'" @click="changeInvite(invite)">{{ invite.enabled ? '停用' : '启用' }}</AppButton>
           </div>
-        </div>
+        </AppCard>
       </section>
 
       <section v-if="overview" id="admin-users" class="scroll-mt-28">
-        <div class="mb-4 flex items-end justify-between gap-4 border-b border-border-subtle pb-3"><h2 class="text-lg font-semibold text-ink-primary">用户账号</h2></div>
-        <div class="divide-y divide-border-subtle">
-          <div v-for="user in overview.users" :key="user.handle" class="flex items-center gap-4 py-3 text-sm">
+        <div class="mb-3 flex items-end justify-between gap-4"><h2 class="text-lg font-semibold text-ink-primary">用户账号</h2></div>
+        <AppCard padding="none" class="divide-y divide-border-subtle">
+          <div v-for="user in overview.users" :key="user.handle" class="flex items-center gap-4 px-4 py-3 text-sm">
             <div class="min-w-0 flex-1">
               <p class="font-medium text-ink-primary">{{ user.name }} <span class="font-normal text-ink-muted">@{{ user.handle }}</span></p>
               <p class="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
@@ -467,7 +474,7 @@ watch(
             </div>
             <AppButton v-if="user.handle !== session.user?.handle" size="sm" :variant="user.enabled ? 'danger' : 'secondary'" @click="changeUser(user.handle, !user.enabled)">{{ user.enabled ? '停用' : '启用' }}</AppButton>
           </div>
-        </div>
+        </AppCard>
       </section>
     </main>
   </div>
