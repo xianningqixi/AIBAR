@@ -42,6 +42,7 @@ const store = useCharactersStore()
 const ui = useUiStore()
 const models = useModelProfilesStore()
 const session = useSessionStore()
+store.hydrateFromCache(session.user?.handle)
 
 const storiesStore = useStoriesStore()
 const stories = computed(() => uniqueBrowseStories(storiesStore.stories, store.list))
@@ -49,7 +50,12 @@ const recentStore = useRecentChatsStore()
 const chatEntries = computed(() => recentStore.entries)
 const chatsLoading = computed(() => recentStore.loading)
 const loading = ref(store.list.length === 0)
+const showCharacterSkeleton = computed(() => loading.value && store.list.length === 0)
+const slowLoadingHint = ref(false)
+let slowLoadingTimer: ReturnType<typeof setTimeout> | null = null
 let prefetchTimer: ReturnType<typeof setTimeout> | null = null
+const loadMoreSentinel = ref<HTMLElement | null>(null)
+let loadMoreObserver: IntersectionObserver | null = null
 
 function normalizeTab(value: unknown): BrowseTab {
   return value === 'stories' || value === 'chats' ? value : 'characters'
@@ -73,7 +79,7 @@ const detailLatestChatInfo = computed(() => findLatestChatForCharacter(detailCha
 const modelPickerOpen = ref(false)
 const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const debouncedSearch = ref(searchQuery.value)
-const BROWSE_PAGE_BATCH = 48
+const BROWSE_PAGE_BATCH = 24
 const visibleCharCount = ref(BROWSE_PAGE_BATCH)
 const brokenChatThumbs = ref<Record<string, boolean>>({})
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -263,6 +269,22 @@ watch(detailOpen, open => { if (!open) detailRequest += 1 }, { flush: 'sync' })
 onBeforeUnmount(() => {
   detailRequest += 1
   if (prefetchTimer) clearTimeout(prefetchTimer)
+  if (slowLoadingTimer) clearTimeout(slowLoadingTimer)
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  loadMoreObserver?.disconnect()
+  loadMoreObserver = null
+})
+
+watch(loadMoreSentinel, (el) => {
+  loadMoreObserver?.disconnect()
+  loadMoreObserver = null
+  if (!el || typeof IntersectionObserver === 'undefined') return
+  loadMoreObserver = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) {
+      visibleCharCount.value += BROWSE_PAGE_BATCH
+    }
+  }, { rootMargin: '480px 0px' })
+  loadMoreObserver.observe(el)
 })
 
 function schedulePrefetch(character: Character) {
@@ -525,8 +547,18 @@ function resetFilters() {
 }
 
 async function loadBrowseData(forceRefresh = false) {
-  // 已有内存缓存时走静默刷新（Stale-While-Revalidate），从聊天页返回时 0ms 瞬开不闪骨架屏。
+  // 已有内存或本地 SWR 缓存时 0ms 瞬开不闪骨架屏，后台静默刷新最新列表。
+  store.hydrateFromCache(session.user?.handle)
   loading.value = store.list.length === 0
+  slowLoadingHint.value = false
+  if (slowLoadingTimer) clearTimeout(slowLoadingTimer)
+  if (loading.value) {
+    slowLoadingTimer = setTimeout(() => {
+      if (loading.value && store.list.length === 0) {
+        slowLoadingHint.value = true
+      }
+    }, 3500)
+  }
   void recentStore.load(activeTab.value === 'chats', true)
   if (session.isAdmin) {
     void models.loadSecrets().catch(() => undefined)
@@ -535,6 +567,11 @@ async function loadBrowseData(forceRefresh = false) {
   try {
     await store.load(forceRefresh || Boolean(store.error))
   } finally {
+    if (slowLoadingTimer) {
+      clearTimeout(slowLoadingTimer)
+      slowLoadingTimer = null
+    }
+    slowLoadingHint.value = false
     loading.value = false
   }
 }
@@ -593,7 +630,7 @@ onMounted(() => { void loadBrowseData() })
 
         <!-- 新手冷启动社区引导卡片：仅在私人库 <= 1 张默认卡且无搜索时展示 -->
         <section
-          v-if="!loading && store.browseCharacters.length <= 1 && !searchQuery.trim()"
+          v-if="!showCharacterSkeleton && !store.loading && store.browseCharacters.length <= 1 && !searchQuery.trim()"
           class="flex flex-col gap-3 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-4 sm:flex-row sm:items-center sm:justify-between"
         >
           <div class="min-w-0">
@@ -705,18 +742,27 @@ onMounted(() => { void loadBrowseData() })
                 <div class="skeleton mt-3 h-3 w-1/2" />
               </div>
             </div>
-            <div v-else-if="activeTab === 'characters' && loading || activeTab === 'stories' && storiesStore.loading && !stories.length" class="resource-grid">
-              <div v-for="n in 10" :key="n" class="overflow-hidden rounded-2xl bg-surface ring-1 ring-border-subtle">
-                <div class="skeleton aspect-square w-full" />
-                <div class="space-y-2 p-3">
-                  <div class="skeleton h-3 w-3/4" />
-                  <div class="skeleton h-3 w-1/2" />
+            <div v-else-if="activeTab === 'characters' && showCharacterSkeleton || activeTab === 'stories' && storiesStore.loading && !stories.length" class="space-y-4">
+              <div
+                v-if="slowLoadingHint && activeTab === 'characters'"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-500/20 bg-brand-500/[0.06] px-4 py-2.5 text-xs text-ink-secondary"
+              >
+                <span>首次同步大量角色卡可能需要几秒，完成后下次打开将瞬间加载…</span>
+                <AppButton size="sm" variant="secondary" @click="loadBrowseData(true)">立即刷新重试</AppButton>
+              </div>
+              <div class="resource-grid">
+                <div v-for="n in 10" :key="n" class="overflow-hidden rounded-2xl bg-surface ring-1 ring-border-subtle">
+                  <div class="skeleton aspect-square w-full" />
+                  <div class="space-y-2 p-3">
+                    <div class="skeleton h-3 w-3/4" />
+                    <div class="skeleton h-3 w-1/2" />
+                  </div>
                 </div>
               </div>
             </div>
 
             <!-- 角色卡列表 -->
-            <section v-if="!loading && activeTab === 'characters'">
+            <section v-if="!showCharacterSkeleton && activeTab === 'characters'">
               <!-- 筛选行：桌面端并排，移动端横向滚动 -->
               <div class="mb-3 flex flex-wrap items-center gap-2 md:flex-nowrap">
                 <AppSegmentedControl v-model="charFilter" :options="charFilterOptions" size="sm" aria-label="角色筛选" />
@@ -824,7 +870,11 @@ onMounted(() => { void loadBrowseData() })
                     @cancel-prefetch="cancelPrefetch"
                   />
                 </div>
-                <div v-if="filteredCharacters.length > visibleCharCount" class="mt-6 flex justify-center">
+                <div
+                  v-if="filteredCharacters.length > visibleCharCount"
+                  ref="loadMoreSentinel"
+                  class="mt-6 flex justify-center"
+                >
                   <AppButton variant="secondary" size="md" @click="visibleCharCount += BROWSE_PAGE_BATCH">
                     加载更多角色（已显示 {{ visibleCharacters.length }} / {{ filteredCharacters.length }}）
                   </AppButton>

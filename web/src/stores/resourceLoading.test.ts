@@ -11,6 +11,7 @@ import { listWorldInfo } from '@/api/worldInfo'
 import { useCharactersStore } from './characters'
 import { useStoriesStore } from './stories'
 import { useWorldInfoStore } from './worldInfo'
+import { useSessionStore } from './session'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -118,4 +119,43 @@ it('账号切换后旧角色详情不能写入新账号', async () => {
   request.resolve({ name: '旧账号角色', avatar: 'a.png' })
   await rejected
   expect(store.characters).toEqual([])
+})
+
+it('按当前登录账号隔离本地 SWR 角色摘要缓存，刷新时 0ms 恢复且不串号', async () => {
+  const storageMap = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storageMap.get(key) ?? null,
+    setItem: (key: string, value: string) => { storageMap.set(key, value) },
+    removeItem: (key: string) => { storageMap.delete(key) },
+    clear: () => { storageMap.clear() },
+  })
+  try {
+    const session = useSessionStore()
+    session.user = { handle: 'alice', name: 'Alice', avatar: '', admin: false, password: true, created: 0 }
+    vi.mocked(fetchCharacters).mockResolvedValueOnce([
+      { name: 'Alice专属角色', avatar: 'alice-hero.png', fav: 'true', tags: ['奇幻'], shallow: true },
+    ])
+
+    const storeA = useCharactersStore()
+    await storeA.load()
+    expect(storeA.characters).toHaveLength(1)
+
+    // 模拟浏览器刷新（全新 Pinia 实例），同一账号同步水合 0ms 立即可见
+    setActivePinia(createPinia())
+    const refreshedSession = useSessionStore()
+    refreshedSession.user = { handle: 'alice', name: 'Alice', avatar: '', admin: false, password: true, created: 0 }
+    const refreshedStore = useCharactersStore()
+    expect(refreshedStore.hydrateFromCache()).toBe(true)
+    expect(refreshedStore.characters[0]?.name).toBe('Alice专属角色')
+
+    // 切换到 Bob 账号绝不能读到 Alice 的本地缓存
+    setActivePinia(createPinia())
+    const bobSession = useSessionStore()
+    bobSession.user = { handle: 'bob', name: 'Bob', avatar: '', admin: false, password: true, created: 0 }
+    const bobStore = useCharactersStore()
+    expect(bobStore.hydrateFromCache()).toBe(false)
+    expect(bobStore.characters).toEqual([])
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

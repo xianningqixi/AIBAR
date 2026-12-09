@@ -33,6 +33,7 @@ import SearchInput from '@/components/ui/SearchInput.vue'
 const router = useRouter()
 const route = useRoute()
 const chars = useCharactersStore()
+chars.hydrateFromCache()
 const ui = useUiStore()
 
 const filter = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -286,9 +287,8 @@ async function setAsCurrent(character: Character) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onMenuKeydown)
-  if (!chars.characters.length) {
-    await chars.load()
-  }
+  chars.hydrateFromCache()
+  await chars.load()
 })
 
 onBeforeUnmount(() => {
@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
         <p class="shrink-0 text-sm text-ink-muted">共 {{ filtered.length }} 个角色</p>
       </div>
 
-      <div v-if="chars.loading" class="flex justify-center py-16">
+      <div v-if="chars.loading && chars.characters.length === 0" class="flex justify-center py-16">
         <AppSpinner size="lg" />
       </div>
       <AppEmpty
