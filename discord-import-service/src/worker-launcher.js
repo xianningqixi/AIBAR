@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { provenanceAuthorizationPrompt } from './provenance.js';
+import { deriveAibarScriptStudioUrl, fengyueExploreUrl } from './fengyue.js';
 
-const PHASES = new Set(['sync', 'import']);
+const PHASES = new Set(['sync', 'import', 'fengyue-sync', 'fengyue-import']);
 const SAFE_JOB_ID_PATTERN = /^[A-Za-z0-9._-]{1,80}$/;
 const WORKER_ENV_EXACT_KEYS = new Set([
     'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP',
@@ -64,7 +65,51 @@ function workerDiagnostics() {
     };
 }
 
+function fengyueWorkerPrompt(workspaceDirectory, aibarUrl, jobId, phase, job = null) {
+    const clientCommand = 'node discord-import-service/src/client.js';
+    const studioUrl = deriveAibarScriptStudioUrl(aibarUrl);
+    const exploreUrl = job?.exploreUrl || fengyueExploreUrl(job?.ranking || 'daily_rank');
+    const shared = `
+在 ${workspaceDirectory} 作为 AIBAR 风月互动剧本一次性可见浏览器 Worker 运行。
+
+这是用户在本地控制台明确点击后启动的单次任务，jobId=${jobId}，phase=${phase}。只使用用户本机已登录的 Chrome 可见页面进行观察与操作；严禁读取、复制、输出或保存任何站点的密码、Cookie、token、Authorization 头或 localStorage 凭据。临时 JSON 只能放系统临时目录且不得包含上述敏感数据。不要修改仓库文件，不要轮询等待后续点击。`;
+
+    if (phase === 'fengyue-sync') {
+        return `${shared}
+
+先确认 http://127.0.0.1:4317/health 可用，然后执行 ${clientCommand} fengyue-get ${jobId} 读取目标榜单 exploreUrl（默认 ${exploreUrl}）与目标数量 limit。执行 ${clientCommand} fengyue-claim ${jobId} codex-browser 声明任务，并用 ${clientCommand} heartbeat codex-browser scanning ${jobId} 上报状态。
+
+在用户可见 Chrome 中打开 ${exploreUrl}。若遇到登录失效、人机验证或年龄确认门控需要用户本人操作，绝不尝试绕过或点击验证门控，直接执行 ${clientCommand} fengyue-fail ${jobId} <明确门控原因> 后结束进程。
+
+页面正常可见时，从上往下收集互动应用榜单卡片（最多收集 limit 项），每项记录：appId（页面链接或卡片中的稳定 UUID/标识）、title、authorName（若可见）、sourceUrl（https://aifuck.cc/... 或 https://aigirlfriend.baby/... 的标准公开路径）、summary（可见简介）、tags（可见标签数组）、rank（榜单序号 1..N）、heatText（可见热度文本）。写入系统临时目录 JSON 文件 {"candidates":[...]} 后，执行 ${clientCommand} fengyue-candidates ${jobId} <临时JSON路径> 上报，再执行 ${clientCommand} fengyue-complete ${jobId} 完成榜单生成，最后执行 ${clientCommand} heartbeat codex-browser waiting-selection ${jobId} 并立即退出。`;
+    }
+
+    const preset = job?.importRequest?.preset || {
+        structureMode: 'full_bundle',
+        contentTone: 'original_adult',
+        publishToCommunity: true,
+    };
+    return `${shared}
+
+先确认 http://127.0.0.1:4317/health 可用，执行 ${clientCommand} fengyue-get ${jobId} 读取 candidates、importRequest.appIds 与 preset（本次预设：structureMode=${preset.structureMode}，contentTone=${preset.contentTone}，publishToCommunity=${preset.publishToCommunity}）。执行 ${clientCommand} fengyue-workflow ${jobId} importing 与 ${clientCommand} heartbeat codex-browser importing ${jobId}。
+
+只处理 importRequest.appIds 中状态为 pending、failed 或 importing 的剧本：
+1. 逐项在可见 Chrome 打开该项 sourceUrl，只读观察其可见界面入口（如大厅、人物详情卡片、消息、定制、预约、玩法说明与可见 MOD 名称），开始处理某项前执行 ${clientCommand} fengyue-import-item ${jobId} <appId> importing。若某项包含任何未满18岁/未成年角色与成人内容结合，立即以 ${clientCommand} fengyue-import-item ${jobId} <appId> skipped <原因> 跳过；成年18+剧本按 preset.contentTone（original_adult 保留成人向张力与成年自愿边界；campus_daily 改为非露骨日常活动协商）正常转换。
+2. 按 preset.structureMode 重构为 AIBAR 剧本包对象：
+   - externalSource: {"provider":"fengyue","appId":appId,"sourceUrl":sourceUrl,"title":title,"authorName":authorName,"ranking":"${job?.ranking || 'daily_rank'}"}
+   - publishToCommunity: ${preset.publishToCommunity ? 'true' : 'false'}
+   - hostCharacter: {"mode":"create","name":"<剧本名>-剧情主持人","description":"担任主持人和共同编剧，区分普通行动、【导演】指定结果与【修订】局部覆盖...","tags":["互动剧本","主持人"]}
+   - world: structureMode 为 full_bundle 时生成 {"name":"<剧本名>｜世界书","entries":[常驻全局规则条目, 目录条目, 各人物关键词条目(注明资料加载不等于登场), 流程与场景条目]}；lightweight_story 时设为 null。
+   - mods: 生成 position="system_append" 的场景摘要 MOD 与人物文风 MOD。
+   - story: {"title":title,"summary":summary,"tags":tags,"scenario":"初始零接触状态...","openingUserMessage":...,"openingAssistantMessage":"无代码围栏的原生 <details open><summary>...</summary>...</details> 折叠互动大厅菜单（切勿包裹 \`\`\`html 代码块）","systemAppend":"..."}
+3. 每凑齐最多 5-10 个剧本包，在可见 Chrome 打开或复用 ${studioUrl} 标签页，把 JSON 数组粘贴进 data-testid="script-bundle-batch-input" 文本框并点击 data-testid="script-bundle-batch-submit"。等待 data-testid="script-bundle-batch-status" 的 data-batch-state 变为 done 后，逐项读取 data-testid="script-bundle-batch-item" 的 data-app-id、data-install-status、data-work-id、data-story-id，通过 ${clientCommand} fengyue-import-items ${jobId} <临时JSON路径> 批量写回（published/duplicate/installed 记为 state="imported" 并带上 workId 与 storyId；failed 记为 state="failed" 及原因）。
+4. 全部项目进入终态后执行 ${clientCommand} fengyue-workflow ${jobId} complete 与 ${clientCommand} heartbeat codex-browser idle 并立即退出。若遇到登录失效或验证门控阻塞，先写回已完成批次，再执行 ${clientCommand} fengyue-workflow ${jobId} blocked <原因> 后退出。`;
+}
+
 function workerPrompt(workspaceDirectory, aibarUrl, jobId, phase, job = null) {
+    if (phase === 'fengyue-sync' || phase === 'fengyue-import') {
+        return fengyueWorkerPrompt(workspaceDirectory, aibarUrl, jobId, phase, job);
+    }
     // 直接启动 Node 客户端，省掉每次状态上报都重新启动 npm CLI 的额外开销。
     const clientCommand = 'node discord-import-service/src/client.js';
     const shared = `
@@ -118,9 +163,10 @@ function workerError(message, statusCode = 503) {
 }
 
 export class CodexWorkerLauncher extends EventEmitter {
-    constructor({ service, workspaceDirectory, aibarUrl, codexCommand, spawnProcess = spawn }) {
+    constructor({ service, fengyueService = null, workspaceDirectory, aibarUrl, codexCommand, spawnProcess = spawn }) {
         super();
         this.service = service;
+        this.fengyueService = fengyueService;
         this.workspaceDirectory = workspaceDirectory;
         this.aibarUrl = aibarUrl;
         this.codexCommand = codexCommand;
@@ -182,7 +228,7 @@ export class CodexWorkerLauncher extends EventEmitter {
             workerId: 'codex-one-shot',
             state: 'starting',
             jobId,
-            message: phase === 'sync' ? '正在启动同步 Worker' : '正在启动发布 Worker',
+            message: phase.endsWith('sync') ? '正在启动同步 Worker' : '正在启动发布 Worker',
         });
         this.emit('change');
 
@@ -223,8 +269,12 @@ export class CodexWorkerLauncher extends EventEmitter {
         });
 
         try {
-            child.stdin.end(workerPrompt(this.workspaceDirectory, this.aibarUrl, jobId, phase,
-                phase === 'import' ? this.service.getJob(jobId) : null));
+            const jobContext = phase === 'import'
+                ? this.service.getJob(jobId)
+                : (phase === 'fengyue-sync' || phase === 'fengyue-import') && this.fengyueService
+                    ? this.fengyueService.getJob(jobId)
+                    : null;
+            child.stdin.end(workerPrompt(this.workspaceDirectory, this.aibarUrl, jobId, phase, jobContext));
         } catch (error) {
             child.stdin.emit('error', error);
         }
@@ -236,17 +286,31 @@ export class CodexWorkerLauncher extends EventEmitter {
         this.active = null;
         this.service.clearWorker(jobId);
         try {
-            const job = this.service.getJob(jobId);
             const reason = `${signal || `退出码 ${code}`}${diagnostic ? `；${diagnostic}` : ''}`;
-            if (phase === 'sync' && !['empty', 'delivered', 'failed'].includes(job.status)) {
-                await this.service.fail(jobId, `一次性 Worker 未完成同步（${reason}）`);
-            }
-            if (phase === 'import' && job.status === 'delivered'
-                && !['complete', 'blocked'].includes(job.workflowStatus)) {
-                await this.service.updateWorkflow(jobId, {
-                    state: 'blocked',
-                    message: `一次性 Worker 未完成发布（${reason}）`,
-                });
+            if ((phase === 'fengyue-sync' || phase === 'fengyue-import') && this.fengyueService) {
+                const fJob = this.fengyueService.getJob(jobId);
+                if (phase === 'fengyue-sync' && !['empty', 'delivered', 'failed'].includes(fJob.status)) {
+                    await this.fengyueService.fail(jobId, `一次性 Worker 未完成风月榜单同步（${reason}）`);
+                }
+                if (phase === 'fengyue-import' && fJob.status === 'delivered'
+                    && !['complete', 'blocked'].includes(fJob.workflowStatus)) {
+                    await this.fengyueService.updateWorkflow(jobId, {
+                        state: 'blocked',
+                        message: `一次性 Worker 未完成风月剧本搬运（${reason}）`,
+                    });
+                }
+            } else {
+                const job = this.service.getJob(jobId);
+                if (phase === 'sync' && !['empty', 'delivered', 'failed'].includes(job.status)) {
+                    await this.service.fail(jobId, `一次性 Worker 未完成同步（${reason}）`);
+                }
+                if (phase === 'import' && job.status === 'delivered'
+                    && !['complete', 'blocked'].includes(job.workflowStatus)) {
+                    await this.service.updateWorkflow(jobId, {
+                        state: 'blocked',
+                        message: `一次性 Worker 未完成发布（${reason}）`,
+                    });
+                }
             }
         } catch (error) {
             console.error(`Failed to record one-shot Worker exit for ${jobId}:`, error.message);

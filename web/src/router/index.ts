@@ -32,6 +32,11 @@ const router = createRouter({
       component: () => import('@/pages/CreatePage.vue'),
     },
     {
+      path: '/import/script',
+      name: 'scriptMigration',
+      component: () => import('@/pages/ScriptMigrationPage.vue'),
+    },
+    {
       path: '/hub',
       name: 'communityHub',
       component: () => import('@/pages/CommunityHubPage.vue'),

@@ -81,6 +81,14 @@ npm run client -- heartbeat codex-browser waiting-selection <jobId>
 
 catalog 与 pass JSON 都必须包含三个固定来源之一的 `sourceChannelId`。这些短期浏览器 worker 交接文件应放在系统临时目录；不得包含下载 URL、密码、Cookie 或 token。
 
+## AI 风月互动剧本榜同步与搬运
+
+本地控制台（`http://127.0.0.1:4317/?tab=fengyue`）内置「AI 风月互动剧本榜」标签页，与 AIBAR 主站 `#/import/script`（「互动剧本搬运工坊」）联动：
+
+1. **同步榜单**：在控制台选择榜单类型（默认日榜 `daily_rank`，对应 `https://aifuck.cc/zh/explore/apps?ranking=daily_rank&display=simple`）与目标数量（5–100），点击「同步风月榜单」，由一次性可见浏览器 Worker 读取候选列表并自动过滤历史已成功搬运的 `appId`（状态独立持久化于 `data/fengyue-state.json`）。
+2. **预设与勾选搬运**：在控制台选择转换预设——结构模板（`完整四件套：主持卡+世界书+MOD+<details>折叠大厅` 或 `轻量单故事卡`）、描写尺度（`保留原版成人向设定` 或 `日常温和化改写`）以及落库位置（`发布到公共社区` 或 `仅存入私人库`），勾选目标剧本后点击「搬运已选到 AIBAR」。
+3. **单篇手动 / AI 拆解**：也可直接打开 AIBAR 主站「创作 → 互动剧本搬运」（`#/import/script`），粘贴原站可见资料或只读提取脚本输出的 JSON，使用站内大模型一键拆解四件套、实时点击预览 `<details>` 折叠菜单并原子落库或发布到公共社区。
+
 ## 验证
 
 ```bash

@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light" />
-  <title>Discord 公共发布控制台</title>
+  <title>AIBAR 外部资源同步与搬运控制台</title>
   <link rel="stylesheet" href="/dashboard.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar__inner">
-      <a class="brand" href="/" aria-label="Discord 公共发布控制台">AIBAR <span>Discord 发布</span></a>
+      <a class="brand" href="/" aria-label="AIBAR 外部资源同步控制台">AIBAR <span>外部资源同步控制台</span></a>
       <div class="health" aria-live="polite">
         <span class="status-dot status-dot--online"></span>
         <span>本地服务在线</span>
@@ -22,6 +22,16 @@
   </header>
 
   <main>
+    <nav class="source-tabs" aria-label="同步数据源切换">
+      <button id="tab-discord" class="source-tab is-active" type="button" data-source-tab="discord">
+        Discord 热度榜
+      </button>
+      <button id="tab-fengyue" class="source-tab" type="button" data-source-tab="fengyue">
+        AI 风月互动剧本榜
+      </button>
+    </nav>
+
+    <div id="discord-panel">
     <section class="command-band" aria-labelledby="page-title">
       <div class="command-band__content">
         <p class="date-label" id="snapshot-date">热度榜</p>
@@ -136,6 +146,133 @@
         </table>
       </div>
     </section>
+    </div>
+
+    <div id="fengyue-panel" hidden>
+      <section class="command-band" aria-labelledby="fy-page-title">
+        <div class="command-band__content">
+          <p class="date-label" id="fy-snapshot-label">AI 风月 · explore/apps</p>
+          <h1 id="fy-page-title">同步风月互动剧本榜</h1>
+          <p class="snapshot-window" id="fy-snapshot-window">日榜简单视图 · 等待手动触发</p>
+          <div class="command-actions">
+            <button id="fy-trigger-button" data-testid="fengyue-trigger" type="button">同步风月榜单</button>
+            <label class="limit-field">榜单
+              <select id="fy-ranking-select" aria-label="风月榜单类型">
+                <option value="daily_rank">日榜 (daily_rank)</option>
+                <option value="weekly_rank">周榜 (weekly_rank)</option>
+                <option value="monthly_rank">月榜 (monthly_rank)</option>
+                <option value="new">最新 (new)</option>
+              </select>
+            </label>
+            <label class="limit-field">目标
+              <input id="fy-limit-input" type="number" min="5" max="100" step="5" value="30" aria-label="风月采集数量" />
+            </label>
+            <a id="fy-studio-link" class="text-link" href="#" target="_blank" rel="noreferrer">打开 AIBAR 剧本工坊</a>
+            <button id="fy-browser-check-button" class="secondary-button" type="button">检查浏览器</button>
+          </div>
+          <p id="fy-browser-message" class="action-message" role="status" aria-live="polite"></p>
+          <nav class="source-links" aria-label="风月榜单原页">
+            <a id="fy-explore-link" href="https://aifuck.cc/zh/explore/apps?ranking=daily_rank&display=simple" target="_blank" rel="noreferrer">
+              打开风月日榜原页 ↗
+            </a>
+          </nav>
+          <p id="fy-action-message" class="action-message" role="status" aria-live="polite"></p>
+        </div>
+
+        <aside class="current-status" aria-labelledby="fy-status-title">
+          <div class="section-heading">
+            <h2 id="fy-status-title">当前风月任务</h2>
+            <span id="fy-job-status" class="job-status">尚未创建</span>
+          </div>
+          <p id="fy-job-id" class="job-id">-</p>
+          <dl class="metrics">
+            <div><dt>候选</dt><dd id="fy-card-count">0</dd></div>
+            <div><dt>目标</dt><dd id="fy-target-count">30</dd></div>
+            <div><dt>已搬运</dt><dd id="fy-imported-count">0</dd></div>
+            <div><dt>历史去重</dt><dd id="fy-deduped-count">0</dd></div>
+            <div><dt>失败</dt><dd id="fy-failed-count">0</dd></div>
+          </dl>
+        </aside>
+      </section>
+
+      <section class="candidates" aria-labelledby="fy-candidates-title">
+        <div class="section-heading">
+          <h2 id="fy-candidates-title">互动剧本候选与转换预设</h2>
+          <span id="fy-candidate-summary" class="muted">等待同步风月榜单</span>
+        </div>
+
+        <div class="preset-grid">
+          <label class="preset-field">
+            <span>结构模板</span>
+            <select id="fy-structure-select">
+              <option value="full_bundle">完整四件套（主持卡 + 世界书 + MOD + 折叠大厅）</option>
+              <option value="lightweight_story">轻量单故事卡（无独立世界书）</option>
+            </select>
+          </label>
+          <label class="preset-field">
+            <span>内容描写尺度</span>
+            <select id="fy-tone-select">
+              <option value="original_adult">保留原版成人向设定（成年/自愿底线）</option>
+              <option value="campus_daily">日常温和化改写（校园/都市克制日常）</option>
+            </select>
+          </label>
+          <label class="preset-field">
+            <span>落库位置</span>
+            <select id="fy-publish-select">
+              <option value="public">存入私人库并发布到 AIBAR 公共社区</option>
+              <option value="private">仅存入管理员私人库试玩</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="table-wrap candidate-table-wrap">
+          <table class="candidate-table">
+            <thead>
+              <tr>
+                <th class="select-column"><span class="sr-only">选择</span></th>
+                <th>排名</th>
+                <th>互动剧本</th>
+                <th>标签</th>
+                <th>热度</th>
+                <th>搬运结果</th>
+              </tr>
+            </thead>
+            <tbody id="fy-cards-body">
+              <tr><td colspan="6" class="empty-row">点击上方「同步风月榜单」从已登录浏览器采集应用列表</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="candidate-actions">
+          <button id="fy-import-button" data-testid="fengyue-import-submit" type="button" disabled>搬运已选到 AIBAR</button>
+          <button id="fy-select-all-button" class="secondary-button" type="button" disabled>全选候选</button>
+          <button id="fy-clear-button" class="secondary-button" type="button" disabled>清空选择</button>
+          <p id="fy-import-message" class="action-message" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="history" aria-labelledby="fy-history-title">
+        <div class="section-heading">
+          <h2 id="fy-history-title">最近风月搬运任务</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>触发时间</th>
+                <th>榜单</th>
+                <th>状态</th>
+                <th>候选数</th>
+                <th>搬运进度</th>
+              </tr>
+            </thead>
+            <tbody id="fy-jobs-body">
+              <tr><td colspan="5" class="empty-row">尚无风月榜单同步记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script src="/dashboard.js" defer></script>

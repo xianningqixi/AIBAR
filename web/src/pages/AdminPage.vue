@@ -317,6 +317,9 @@ watch(
         <AppButton size="sm" variant="secondary" @click="router.push('/settings')">
           模型 / 图像 / 语音设置
         </AppButton>
+        <AppButton size="sm" variant="secondary" @click="router.push('/import/script?mode=batch')">
+          风月剧本搬运
+        </AppButton>
         <AppButton size="sm" variant="secondary" @click="router.push('/hub?source=discord')">
           Discord 角色同步
         </AppButton>
