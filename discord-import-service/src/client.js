@@ -127,6 +127,45 @@ if (command === 'latest') {
         ...(args[2] ? { jobId: args[2] } : {}),
         ...(args[3] ? { message: args.slice(3).join(' ') } : {}),
     });
+} else if (command === 'fengyue-latest') {
+    result = await request('GET', '/api/v1/fengyue/jobs/latest');
+} else if (command === 'fengyue-list') {
+    result = await request('GET', '/api/v1/fengyue/jobs');
+} else if (command === 'fengyue-get') {
+    result = await request('GET', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}`);
+} else if (command === 'fengyue-claim') {
+    result = await request('POST', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/claim`, {
+        workerId: required(args[1], 'workerId'),
+    });
+} else if (command === 'fengyue-candidates') {
+    result = await request(
+        'POST',
+        `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/candidates`,
+        await fileBody(args[1]),
+    );
+} else if (command === 'fengyue-complete') {
+    result = await request('POST', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/complete`, {});
+} else if (command === 'fengyue-workflow') {
+    result = await request('POST', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/workflow`, {
+        state: required(args[1], 'state'),
+        ...(args[2] ? { message: args.slice(2).join(' ') } : {}),
+    });
+} else if (command === 'fengyue-import-item') {
+    result = await request('POST', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/import-item`, {
+        appId: required(args[1], 'appId'),
+        state: required(args[2], 'state'),
+        ...(args[3] ? { message: args.slice(3).join(' ') } : {}),
+    });
+} else if (command === 'fengyue-import-items') {
+    result = await request(
+        'POST',
+        `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/import-items`,
+        await fileBody(args[1]),
+    );
+} else if (command === 'fengyue-fail') {
+    result = await request('POST', `/api/v1/fengyue/jobs/${encodeURIComponent(required(args[0], 'jobId'))}/fail`, {
+        error: required(args.slice(1).join(' '), 'error'),
+    });
 } else {
     throw new Error(`Unknown command: ${command}`);
 }

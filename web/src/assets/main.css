@@ -206,6 +206,16 @@
   .prose :where(em) {
     @apply text-ink-secondary;
   }
+  /* 互动剧本开场常用的原生折叠面板 (<details>/<summary>) 样式 */
+  .prose :where(details) {
+    @apply my-2 rounded-xl border border-border-subtle bg-surface-sunken/60 px-3.5 py-2.5 transition-colors;
+  }
+  .prose :where(details details) {
+    @apply bg-surface/80 my-1.5;
+  }
+  .prose :where(summary) {
+    @apply cursor-pointer select-none font-semibold text-ink-primary transition-colors hover:text-brand-300;
+  }
 }
 
 @layer utilities {

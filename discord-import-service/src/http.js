@@ -124,8 +124,14 @@ function jobRoute(pathname) {
     return match ? { id: decodeURIComponent(match[1]), action: match[2] || '' } : null;
 }
 
+function fengyueJobRoute(pathname) {
+    const match = pathname.match(/^\/api\/v1\/fengyue\/jobs\/([^/]+)(?:\/(claim|candidates|complete|workflow|import-item|import-items|fail))?$/);
+    return match ? { id: decodeURIComponent(match[1]), action: match[2] || '' } : null;
+}
+
 export function createHttpServer(service, config, workerLauncher = null, {
     checkBrowser = () => assertBrowserAvailable(config.browserCdpUrl),
+    fengyueService = null,
 } = {}) {
     const dashboardClients = new Set();
     let dashboardHeartbeatTimer = null;
@@ -162,6 +168,7 @@ export function createHttpServer(service, config, workerLauncher = null, {
         })),
         aibarUrl: config.aibarUrl,
         launcher: workerLauncher?.status?.() || { busy: false, jobId: '', phase: '' },
+        ...(fengyueService ? { fengyue: fengyueService.dashboardSnapshot() } : {}),
     });
     const sendDashboardSnapshot = (response) => {
         response.write(`event: snapshot\ndata: ${JSON.stringify(dashboardSnapshot())}\n\n`);
@@ -302,6 +309,78 @@ export function createHttpServer(service, config, workerLauncher = null, {
                     broadcastDashboard();
                 }
             }
+            if (fengyueService && request.method === 'POST' && url.pathname === '/api/v1/dashboard/fengyue/trigger') {
+                const body = await readJson(request);
+                requireLauncher();
+                dashboardActionStarting = true;
+                let job;
+                try {
+                    await checkBrowser();
+                    job = await fengyueService.trigger(body);
+                    try {
+                        await workerLauncher.launch(job.id, 'fengyue-sync');
+                    } catch (error) {
+                        await fengyueService.fail(job.id, '无法启动一次性风月同步 Worker');
+                        throw error;
+                    }
+                    return json(response, 201, job);
+                } finally {
+                    dashboardActionStarting = false;
+                    broadcastDashboard();
+                }
+            }
+            const fengyueImportRoute = fengyueService
+                ? url.pathname.match(/^\/api\/v1\/dashboard\/fengyue\/jobs\/([^/]+)\/import-request$/)
+                : null;
+            if (request.method === 'POST' && fengyueImportRoute) {
+                const body = await readJson(request);
+                requireLauncher();
+                dashboardActionStarting = true;
+                const jobId = decodeURIComponent(fengyueImportRoute[1]);
+                try {
+                    await checkBrowser();
+                    const job = await fengyueService.requestImport(jobId, body);
+                    try {
+                        await workerLauncher.launch(jobId, 'fengyue-import');
+                    } catch (error) {
+                        await fengyueService.updateWorkflow(jobId, {
+                            state: 'blocked',
+                            message: '无法启动一次性风月搬运 Worker',
+                        });
+                        throw error;
+                    }
+                    return json(response, 200, job);
+                } finally {
+                    dashboardActionStarting = false;
+                    broadcastDashboard();
+                }
+            }
+            const fengyueResumeRoute = fengyueService
+                ? url.pathname.match(/^\/api\/v1\/dashboard\/fengyue\/jobs\/([^/]+)\/import-resume$/)
+                : null;
+            if (request.method === 'POST' && fengyueResumeRoute) {
+                await readJson(request);
+                requireLauncher();
+                dashboardActionStarting = true;
+                const jobId = decodeURIComponent(fengyueResumeRoute[1]);
+                try {
+                    await checkBrowser();
+                    const job = await fengyueService.resumeImport(jobId);
+                    try {
+                        await workerLauncher.launch(jobId, 'fengyue-import');
+                    } catch (error) {
+                        await fengyueService.updateWorkflow(jobId, {
+                            state: 'blocked',
+                            message: '无法启动一次性风月搬运 Worker',
+                        });
+                        throw error;
+                    }
+                    return json(response, 200, job);
+                } finally {
+                    dashboardActionStarting = false;
+                    broadcastDashboard();
+                }
+            }
             // dashboard 摘要/建单与 /health 之外的接口都要求本地 bearer token。
             if (!isAuthorizedBearer(request.headers.authorization, config.token)) {
                 return json(response, 401, { error: 'Missing or invalid service token' });
@@ -326,6 +405,27 @@ export function createHttpServer(service, config, workerLauncher = null, {
             if (request.method === 'POST' && url.pathname === '/api/v1/worker/heartbeat') {
                 const body = await readJson(request);
                 return await respondMutation(response, 200, async () => service.reportWorker(body));
+            }
+            if (fengyueService && request.method === 'GET' && url.pathname === '/api/v1/fengyue/jobs') {
+                return json(response, 200, { jobs: fengyueService.listJobs() });
+            }
+            if (fengyueService && request.method === 'GET' && url.pathname === '/api/v1/fengyue/jobs/latest') {
+                const fJob = fengyueService.latestJob();
+                return fJob ? json(response, 200, fJob) : json(response, 404, { error: 'No Fengyue jobs exist' });
+            }
+            const fRoute = fengyueService ? fengyueJobRoute(url.pathname) : null;
+            if (fRoute) {
+                if (request.method === 'GET' && !fRoute.action) return json(response, 200, fengyueService.getJob(fRoute.id));
+                if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed' });
+                const fBody = await readJson(request);
+                if (fRoute.action === 'claim') return await respondMutation(response, 200, () => fengyueService.claim(fRoute.id, fBody.workerId));
+                if (fRoute.action === 'candidates') return await respondMutation(response, 200, () => fengyueService.recordCandidates(fRoute.id, fBody));
+                if (fRoute.action === 'complete') return await respondMutation(response, 200, () => fengyueService.complete(fRoute.id));
+                if (fRoute.action === 'workflow') return await respondMutation(response, 200, () => fengyueService.updateWorkflow(fRoute.id, fBody));
+                if (fRoute.action === 'import-item') return await respondMutation(response, 200, () => fengyueService.updateImportItem(fRoute.id, fBody));
+                if (fRoute.action === 'import-items') return await respondMutation(response, 200, () => fengyueService.updateImportItems(fRoute.id, fBody));
+                if (fRoute.action === 'fail') return await respondMutation(response, 200, () => fengyueService.fail(fRoute.id, fBody.error));
+                return json(response, 404, { error: 'Route not found' });
             }
 
             const route = jobRoute(url.pathname);

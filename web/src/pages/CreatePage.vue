@@ -151,6 +151,7 @@ onMounted(async () => {
       width="page"
     >
       <template #actions>
+        <AppButton size="sm" variant="secondary" @click="router.push('/import/script')">互动剧本搬运</AppButton>
         <AppButton size="sm" variant="secondary" @click="router.push('/characters')">本地导入</AppButton>
         <AppButton size="sm" variant="secondary" @click="router.push('/hub')">去社区找卡</AppButton>
       </template>
@@ -202,6 +203,19 @@ onMounted(async () => {
               {{ activePlan.actionLabel }}
             </AppButton>
           </div>
+        </section>
+
+        <!-- 外部互动剧本迁移快捷入口（AI 风月等） -->
+        <section class="flex flex-col gap-4 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div class="min-w-0 space-y-1">
+            <p class="text-sm font-semibold text-ink-primary">从 AI 风月等外部应用搬运互动剧本</p>
+            <p class="text-xs leading-relaxed text-ink-secondary">
+              一键将多角色大厅与菜单应用拆解为「主持角色卡 + 世界书 + 提示词 MOD + 折叠大厅故事卡」，支持尺度切换、实时预览与一键开局。
+            </p>
+          </div>
+          <AppButton class="shrink-0" size="sm" variant="secondary" @click="router.push('/import/script')">
+            打开剧本搬运工坊 →
+          </AppButton>
         </section>
 
         <section class="space-y-5">

@@ -150,6 +150,7 @@ onMounted(async () => {
       width="page"
     >
       <template #actions>
+        <AppButton variant="secondary" size="sm" @click="router.push('/import/script')">搬运剧本</AppButton>
         <AppButton variant="secondary" size="sm" :loading="importing" @click="triggerImport">
           导入 JSON
         </AppButton>

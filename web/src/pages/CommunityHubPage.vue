@@ -369,6 +369,7 @@ onBeforeUnmount(() => {
       width="page"
     >
       <template #actions>
+        <AppButton v-if="session.isAdmin" size="sm" variant="secondary" @click="router.push('/import/script')">搬运互动剧本</AppButton>
         <AppButton v-if="source === 'community'" size="sm" variant="secondary" @click="router.push('/publish')">发布作品</AppButton>
       </template>
     </AppPageHeader>

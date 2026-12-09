@@ -426,7 +426,303 @@ function render(snapshot) {
   renderProgress(job)
   renderCards(snapshot.cards || [], job)
   renderJobs(snapshot.jobs || [])
+  renderFengyue(snapshot.fengyue || null, workerBusy, launcher)
 }
+
+const fyElements = Object.fromEntries([
+  'tab-discord', 'tab-fengyue', 'discord-panel', 'fengyue-panel',
+  'fy-snapshot-label', 'fy-snapshot-window', 'fy-trigger-button', 'fy-ranking-select',
+  'fy-limit-input', 'fy-studio-link', 'fy-browser-check-button', 'fy-browser-message',
+  'fy-explore-link', 'fy-action-message', 'fy-job-status', 'fy-job-id', 'fy-card-count',
+  'fy-target-count', 'fy-imported-count', 'fy-deduped-count', 'fy-failed-count',
+  'fy-candidate-summary', 'fy-structure-select', 'fy-tone-select', 'fy-publish-select',
+  'fy-cards-body', 'fy-import-button', 'fy-select-all-button', 'fy-clear-button',
+  'fy-import-message', 'fy-jobs-body',
+].map(id => [id, document.getElementById(id)]))
+
+const selectedFengyueIds = new Set()
+let renderedFengyueJobId = ''
+
+function switchSourceTab(tab) {
+  const isFy = tab === 'fengyue'
+  if (fyElements['discord-panel']) fyElements['discord-panel'].hidden = isFy
+  if (fyElements['fengyue-panel']) fyElements['fengyue-panel'].hidden = !isFy
+  fyElements['tab-discord']?.classList.toggle('is-active', !isFy)
+  fyElements['tab-fengyue']?.classList.toggle('is-active', isFy)
+  const url = new URL(window.location.href)
+  if (isFy) url.searchParams.set('tab', 'fengyue')
+  else url.searchParams.delete('tab')
+  window.history.replaceState({}, '', url)
+}
+
+fyElements['tab-discord']?.addEventListener('click', () => switchSourceTab('discord'))
+fyElements['tab-fengyue']?.addEventListener('click', () => switchSourceTab('fengyue'))
+if (new URL(window.location.href).searchParams.get('tab') === 'fengyue') {
+  switchSourceTab('fengyue')
+}
+
+fyElements['fy-ranking-select']?.addEventListener('change', () => {
+  const r = fyElements['fy-ranking-select'].value
+  if (fyElements['fy-explore-link']) {
+    fyElements['fy-explore-link'].href = `https://aifuck.cc/zh/explore/apps?ranking=${encodeURIComponent(r)}&display=simple`
+  }
+})
+
+function fengyueResumable(job, workerBusy) {
+  if (!job || workerBusy || job.status !== 'delivered' || !job.importRequestedCount) return false
+  if (job.workflowStatus === 'blocked') return true
+  return (job.pendingCount || 0) + (job.failedCount || 0) > 0
+}
+
+function renderFengyue(fySnapshot, workerBusy, launcher) {
+  if (!fyElements['fengyue-panel'] || !fySnapshot) return
+  if (fyElements['fy-studio-link']) fyElements['fy-studio-link'].href = fySnapshot.aibarStudioUrl || '#'
+
+  const job = fySnapshot.latestJob
+  if (job?.id !== renderedFengyueJobId) {
+    renderedFengyueJobId = job?.id || ''
+    selectedFengyueIds.clear()
+  }
+
+  fyElements['fy-trigger-button'].disabled = workerBusy
+  fyElements['fy-trigger-button'].textContent = workerBusy
+    ? (launcher?.phase?.startsWith('fengyue') ? '风月任务运行中' : '其他任务运行中')
+    : '同步风月榜单'
+
+  const [stText, stTone] = job
+    ? (job.workflowStatus ? (workflowLabels[job.workflowStatus] || [job.workflowStatus, '']) : (statusLabels[job.status] || [job.status, '']))
+    : ['尚未创建', '']
+  fyElements['fy-job-status'].textContent = stText
+  fyElements['fy-job-status'].dataset.tone = stTone
+  fyElements['fy-job-id'].textContent = job?.id || '-'
+  fyElements['fy-card-count'].textContent = String(job?.candidateCount || 0)
+  fyElements['fy-target-count'].textContent = String(job?.limit || Number(fyElements['fy-limit-input'].value) || 30)
+  fyElements['fy-imported-count'].textContent = String(job?.importedCount || 0)
+  fyElements['fy-deduped-count'].textContent = String(job?.dedupedImportedCount || 0)
+  fyElements['fy-failed-count'].textContent = String(job?.failedCount || 0)
+  fyElements['fy-snapshot-label'].textContent = job
+    ? `AI 风月 · ${job.rankingLabel || job.ranking} Top ${job.limit}`
+    : 'AI 风月 · explore/apps'
+  fyElements['fy-snapshot-window'].textContent = job
+    ? `${formatDate(job.createdAt)} 触发${job.workflowMessage ? ` · ${job.workflowMessage}` : job.error ? ` · ${job.error}` : ''}`
+    : '日榜简单视图 · 等待手动触发'
+
+  const candidates = job?.candidates || []
+  const lockedRequest = Boolean(job?.importRequestedCount)
+  fyElements['fy-candidate-summary'].textContent = job
+    ? `共 ${candidates.length} 个候选互动剧本${job.dedupedImportedCount ? `（已自动过滤 ${job.dedupedImportedCount} 个历史已搬运剧本）` : ''}`
+    : '等待同步风月榜单'
+
+  const tbody = fyElements['fy-cards-body']
+  tbody.replaceChildren()
+  if (!candidates.length) {
+    const tr = document.createElement('tr')
+    const td = document.createElement('td')
+    td.colSpan = 6
+    td.className = 'empty-row'
+    td.textContent = job?.status === 'empty' ? '本次榜单没有新的未搬运剧本' : '点击上方「同步风月榜单」从已登录浏览器采集应用列表'
+    tr.append(td)
+    tbody.append(tr)
+  } else {
+    for (const item of candidates) {
+      const tr = document.createElement('tr')
+      const outcome = item.outcome
+      const checked = lockedRequest
+        ? Boolean(job.importRequest?.appIds?.includes(item.appId))
+        : selectedFengyueIds.has(item.appId)
+
+      const selectTd = document.createElement('td')
+      selectTd.className = 'select-column'
+      const checkbox = document.createElement('input')
+      checkbox.type = 'checkbox'
+      checkbox.checked = checked
+      checkbox.disabled = workerBusy || lockedRequest || job.status !== 'delivered'
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedFengyueIds.add(item.appId)
+        else selectedFengyueIds.delete(item.appId)
+        updateFengyueButtons(job, workerBusy)
+      })
+      selectTd.append(checkbox)
+
+      const rankTd = document.createElement('td')
+      rankTd.textContent = `#${item.rank}`
+
+      const titleTd = document.createElement('td')
+      const link = document.createElement('a')
+      link.href = item.sourceUrl
+      link.target = '_blank'
+      link.rel = 'noreferrer'
+      link.className = 'card-title'
+      link.textContent = item.title
+      titleTd.append(link)
+      if (item.authorName || item.summary) {
+        const sub = document.createElement('div')
+        sub.className = 'card-meta'
+        sub.textContent = [item.authorName ? `@${item.authorName}` : '', item.summary || ''].filter(Boolean).join(' · ').slice(0, 96)
+        titleTd.append(sub)
+      }
+
+      const tagsTd = document.createElement('td')
+      tagsTd.textContent = (item.tags || []).slice(0, 4).join(' / ') || '-'
+
+      const heatTd = document.createElement('td')
+      heatTd.textContent = item.heatText || '-'
+
+      const statusTd = document.createElement('td')
+      if (outcome) {
+        const [label] = importStatusLabels[outcome.state] || [outcome.state, '']
+        statusTd.textContent = outcome.message ? `${label} · ${outcome.message}` : label
+      } else {
+        statusTd.textContent = item.previouslySeen ? '曾出现·待选' : '待选择'
+      }
+
+      tr.append(selectTd, rankTd, titleTd, tagsTd, heatTd, statusTd)
+      tbody.append(tr)
+    }
+  }
+
+  updateFengyueButtons(job, workerBusy)
+  renderFengyueHistory(fySnapshot.recentJobs || [])
+}
+
+function updateFengyueButtons(job, workerBusy) {
+  const candidates = job?.candidates || []
+  const lockedRequest = Boolean(job?.importRequestedCount)
+  const resumable = fengyueResumable(job, workerBusy)
+  const btn = fyElements['fy-import-button']
+  if (resumable) {
+    btn.dataset.mode = 'resume'
+    btn.textContent = '继续搬运剩余剧本'
+    btn.disabled = false
+  } else {
+    btn.dataset.mode = 'request'
+    btn.textContent = selectedFengyueIds.size ? `搬运已选 (${selectedFengyueIds.size}) 到 AIBAR` : '搬运已选到 AIBAR'
+    btn.disabled = workerBusy || lockedRequest || job?.status !== 'delivered' || selectedFengyueIds.size === 0
+  }
+  fyElements['fy-select-all-button'].disabled = workerBusy || lockedRequest || !candidates.length
+  fyElements['fy-clear-button'].disabled = workerBusy || lockedRequest || selectedFengyueIds.size === 0
+}
+
+function renderFengyueHistory(jobs) {
+  const tbody = fyElements['fy-jobs-body']
+  tbody.replaceChildren()
+  if (!jobs.length) {
+    const tr = document.createElement('tr')
+    const td = document.createElement('td')
+    td.colSpan = 5
+    td.className = 'empty-row'
+    td.textContent = '尚无风月榜单同步记录'
+    tr.append(td)
+    tbody.append(tr)
+    return
+  }
+  for (const job of jobs) {
+    const tr = document.createElement('tr')
+    const cells = [
+      formatDate(job.createdAt),
+      `${job.rankingLabel || job.ranking} (Top ${job.limit})`,
+      job.workflowStatus ? (workflowLabels[job.workflowStatus]?.[0] || job.workflowStatus) : (statusLabels[job.status]?.[0] || job.status),
+      String(job.candidateCount || 0),
+      job.importRequestedCount ? `${job.importedCount}/${job.importRequestedCount} 成功` : '-',
+    ]
+    for (const val of cells) {
+      const td = document.createElement('td')
+      td.textContent = val
+      tr.append(td)
+    }
+    tbody.append(tr)
+  }
+}
+
+fyElements['fy-browser-check-button']?.addEventListener('click', async () => {
+  const btn = fyElements['fy-browser-check-button']
+  const msg = fyElements['fy-browser-message']
+  btn.disabled = true
+  msg.className = 'action-message'
+  msg.textContent = '正在检查浏览器连接…'
+  try {
+    await request('/api/v1/dashboard/browser')
+    msg.textContent = '浏览器已连接；同步前请确认可见 Chrome 可正常打开风月榜单页。'
+  } catch (error) {
+    msg.textContent = error.message
+    msg.className = 'action-message action-message--error'
+  } finally {
+    btn.disabled = false
+  }
+})
+
+fyElements['fy-trigger-button']?.addEventListener('click', async () => {
+  const btn = fyElements['fy-trigger-button']
+  const msg = fyElements['fy-action-message']
+  btn.disabled = true
+  msg.className = 'action-message'
+  msg.textContent = ''
+  try {
+    const ranking = fyElements['fy-ranking-select'].value
+    const limit = Number(fyElements['fy-limit-input'].value)
+    const job = await request('/api/v1/dashboard/fengyue/trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ranking, limit }),
+    })
+    msg.textContent = `风月榜单同步任务已创建，Worker 已启动：${job.id}`
+  } catch (error) {
+    msg.textContent = error.message
+    msg.className = 'action-message action-message--error'
+    btn.disabled = launcherBusy()
+  }
+})
+
+fyElements['fy-import-button']?.addEventListener('click', async () => {
+  const job = latestSnapshot?.fengyue?.latestJob
+  const btn = fyElements['fy-import-button']
+  const msg = fyElements['fy-import-message']
+  const resume = btn.dataset.mode === 'resume'
+  if (!job || (!resume && !selectedFengyueIds.size)) return
+  btn.disabled = true
+  msg.className = 'action-message'
+  msg.textContent = ''
+  try {
+    if (resume) {
+      await request(`/api/v1/dashboard/fengyue/jobs/${encodeURIComponent(job.id)}/import-resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      msg.textContent = '已恢复风月剧本搬运 Worker'
+    } else {
+      const appIds = (job.candidates || [])
+        .map(c => c.appId)
+        .filter(id => selectedFengyueIds.has(id))
+      const preset = {
+        structureMode: fyElements['fy-structure-select'].value,
+        contentTone: fyElements['fy-tone-select'].value,
+        publishToCommunity: fyElements['fy-publish-select'].value === 'public',
+      }
+      await request(`/api/v1/dashboard/fengyue/jobs/${encodeURIComponent(job.id)}/import-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appIds, preset }),
+      })
+      msg.textContent = `已提交 ${appIds.length} 个风月互动剧本，搬运 Worker 已启动`
+    }
+  } catch (error) {
+    msg.textContent = error.message
+    msg.className = 'action-message action-message--error'
+    btn.disabled = false
+  }
+})
+
+fyElements['fy-select-all-button']?.addEventListener('click', () => {
+  const candidates = latestSnapshot?.fengyue?.latestJob?.candidates || []
+  for (const c of candidates) selectedFengyueIds.add(c.appId)
+  renderFengyue(latestSnapshot?.fengyue || null, launcherBusy(), latestSnapshot?.launcher)
+})
+
+fyElements['fy-clear-button']?.addEventListener('click', () => {
+  selectedFengyueIds.clear()
+  renderFengyue(latestSnapshot?.fengyue || null, launcherBusy(), latestSnapshot?.launcher)
+})
 
 async function request(path, options) {
   const response = await fetch(path, options)
