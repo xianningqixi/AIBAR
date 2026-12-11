@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { parseCharacterDraft, parseDraftQuestions, parseStoryDraft } from './aiDraft'
+import {
+  parseCharacterAiEditProposal,
+  parseCharacterDraft,
+  parseDraftQuestions,
+  parseExtractedWorldEntries,
+  parseStoryDraft,
+} from './aiDraft'
 
 const fullCharacterJson = JSON.stringify({
   ch_name: '林月',
@@ -248,5 +254,34 @@ describe('parseDraftQuestions', () => {
   it('throws on malformed model output', () => {
     expect(() => parseDraftQuestions('无法回答')).toThrow('模型没有返回可解析的 JSON')
     expect(() => parseDraftQuestions('{"questions": [{]}')).toThrow('模型没有返回可解析的 JSON')
+  })
+})
+
+describe('parseCharacterAiEditProposal & parseExtractedWorldEntries', () => {
+  it('preserves multi-paragraph alternate_greetings elements in AI edit proposals', () => {
+    const proposal = parseCharacterAiEditProposal(JSON.stringify({
+      summary: '柔化口吻并新增雨夜开场',
+      changes: {
+        personality: '温柔而克制',
+        alternate_greetings: ['雨夜图书馆第一段。\n\n「好久不见。」'],
+      },
+    }))
+    expect(proposal.summary).toBe('柔化口吻并新增雨夜开场')
+    expect(proposal.changes).toEqual({
+      personality: '温柔而克制',
+      alternate_greetings: ['雨夜图书馆第一段。\n\n「好久不见。」'],
+    })
+  })
+
+  it('extracts structured constant and keyword WorldInfoEntry items from LLM JSON', () => {
+    const entries = parseExtractedWorldEntries(JSON.stringify({
+      entries: [
+        { comment: '叙事基调', content: '低魔冷峻奇幻', constant: true, order: 120 },
+        { comment: '白塔学院', key: ['白塔', '白塔学院'], content: '王都最高学术机构', constant: false, order: 95 },
+      ],
+    }))
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toMatchObject({ comment: '叙事基调', constant: true, order: 120 })
+    expect(entries[1]).toMatchObject({ comment: '白塔学院', key: ['白塔', '白塔学院'], constant: false })
   })
 })

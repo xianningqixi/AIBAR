@@ -1,5 +1,11 @@
 import type { Character, ChatEntry, StoryCard } from '@/api/types'
 
+export const zhCollator = new Intl.Collator('zh-CN')
+
+export function compareZhName(a: string, b: string): number {
+  return zhCollator.compare(a || '', b || '')
+}
+
 function toTimestamp(value: unknown): number {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0
   if (typeof value === 'string') {
@@ -38,7 +44,7 @@ export function uniqueBrowseCharacters(characters: Character[]): Character[] {
       Number(b.fav === 'true') - Number(a.fav === 'true')
       || lastChat(b) - lastChat(a)
       || Number(b.chat_size || 0) - Number(a.chat_size || 0)
-      || a.avatar.localeCompare(b.avatar),
+      || zhCollator.compare(a.avatar, b.avatar),
     )
     return {
       ...ordered[0],

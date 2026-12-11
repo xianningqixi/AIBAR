@@ -10,8 +10,9 @@ import {
   editCharacterAvatar,
   exportCharacter,
   fetchCharacter,
-  fetchCharacterChats,
+  fetchCharacterSessions,
   mergeAttributes,
+  type CharacterSessionEntry,
 } from '@/api/characters'
 import { useStoriesStore } from '@/stores/stories'
 import { useRecentChatsStore } from '@/stores/recentChats'
@@ -46,7 +47,7 @@ const avatar = computed(() => decodeURIComponent((route.params.avatar as string)
 const character = ref<Character | null>(null)
 const storiesStore = useStoriesStore()
 const stories = computed(() => storiesStore.stories.filter(story => story.characterAvatar === avatar.value))
-const chatList = ref<ChatEntry[]>([])
+const chatList = ref<Array<ChatEntry | CharacterSessionEntry>>([])
 const startModIds = ref<string[]>([])
 const loading = ref(false)
 const startingWithMods = ref(false)
@@ -55,8 +56,10 @@ const savingGreetingIndex = ref<number | null>(null)
 const compatDialogOpen = ref(false)
 const compatLaunching = ref(false)
 const pendingCompatChat = ref('')
+const pendingCompatAvatar = ref('')
 const modPanelOpen = ref(false)
 const descExpanded = ref(false)
+const greetingsExpanded = ref(false)
 const moreMenuOpen = ref(false)
 
 const runtimeAnalysis = computed(() => (
@@ -71,6 +74,11 @@ const tags = computed(() => {
 
 const greetings = computed(() => {
   return characterGreetings(character.value)
+})
+
+const displayedGreetings = computed(() => {
+  if (greetingsExpanded.value || greetings.value.length <= 3) return greetings.value
+  return greetings.value.slice(0, 3)
 })
 
 const description = computed(() => (
@@ -100,7 +108,7 @@ async function loadData() {
     character.value = await fetchCharacter(avatar.value)
     const [, chatResult] = await Promise.all([
       storiesStore.load(),
-      fetchCharacterChats(avatar.value),
+      fetchCharacterSessions(avatar.value, character.value?.content_hash),
     ])
     chatList.value = chatResult
   } catch (e: unknown) {
@@ -111,16 +119,27 @@ async function loadData() {
   }
 }
 
-function openChat(file?: string) {
+function openChat(entryOrFile?: ChatEntry | CharacterSessionEntry | string) {
   if (!character.value) return
+  const targetAvatar = typeof entryOrFile === 'object' && entryOrFile?.avatar
+    ? entryOrFile.avatar
+    : character.value.avatar
+  const rawFile = typeof entryOrFile === 'string'
+    ? entryOrFile
+    : entryOrFile
+      ? (entryOrFile.file_id || entryOrFile.file_name)
+      : undefined
+  const targetChatId = rawFile ? stripJsonlName(rawFile) : ''
+
   if (runtimeAnalysis.value?.requiresCompatibility) {
-    pendingCompatChat.value = file?.replace(/\.jsonl$/i, '') || ''
+    pendingCompatAvatar.value = targetAvatar
+    pendingCompatChat.value = targetChatId
     compatDialogOpen.value = true
     return
   }
-  const query = file ? { chat: file.replace(/\.jsonl$/i, '') } : undefined
+  const query = targetChatId ? { chat: targetChatId } : undefined
   router.push({
-    path: `/chat/${encodeURIComponent(character.value.avatar)}`,
+    path: `/chat/${encodeURIComponent(targetAvatar)}`,
     query,
   })
 }
@@ -160,6 +179,7 @@ async function startStory(story: StoryCard) {
 
 function startCharacterWithMods() {
   if (runtimeAnalysis.value?.requiresCompatibility) {
+    pendingCompatAvatar.value = character.value?.avatar || ''
     pendingCompatChat.value = ''
     compatDialogOpen.value = true
     return
@@ -179,7 +199,10 @@ async function confirmCompatibilityLaunch() {
     await models.load()
     const modelId = models.activeProfile.id
     if (!modelId) throw new Error('暂无可用共享模型，请联系管理员配置模型')
-    await launchStCompatibility(character.value, {
+    const targetCharacter = pendingCompatAvatar.value && pendingCompatAvatar.value !== character.value.avatar
+      ? { ...character.value, avatar: pendingCompatAvatar.value }
+      : character.value
+    await launchStCompatibility(targetCharacter, {
       chat: pendingCompatChat.value || undefined,
       modelId,
     })
@@ -508,13 +531,23 @@ onMounted(loadData)
       </div>
 
       <AppCard v-if="greetings.length" padding="md">
-        <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-primary mb-3">
-          <span class="w-1 h-4 rounded-full bg-brand-gradient" />
-          开场白 <span class="text-ink-muted font-normal">({{ greetings.length }})</span>
-        </h3>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <span class="w-1 h-4 rounded-full bg-brand-gradient" />
+            开场白 <span class="text-ink-muted font-normal">({{ greetings.length }})</span>
+          </h3>
+          <button
+            v-if="greetings.length > 3"
+            type="button"
+            class="text-xs font-medium text-brand-300 transition-colors hover:text-brand-200"
+            @click="greetingsExpanded = !greetingsExpanded"
+          >
+            {{ greetingsExpanded ? '收起开场白' : `展开全部 ${greetings.length} 个开场白` }}
+          </button>
+        </div>
         <div class="space-y-3">
           <div
-            v-for="(g, i) in greetings"
+            v-for="(g, i) in displayedGreetings"
             :key="i"
             class="text-sm text-ink-secondary whitespace-pre-wrap leading-relaxed bg-surface-sunken p-3 rounded-md ring-1 ring-border-subtle"
           >
@@ -531,6 +564,14 @@ onMounted(loadData)
             </div>
             {{ g }}
           </div>
+          <button
+            v-if="greetings.length > 3"
+            type="button"
+            class="w-full rounded-lg border border-border-subtle bg-surface-sunken py-2 text-xs font-medium text-brand-300 transition-colors hover:border-brand-500/35 hover:text-brand-200"
+            @click="greetingsExpanded = !greetingsExpanded"
+          >
+            {{ greetingsExpanded ? '收起开场白' : `展开全部 ${greetings.length} 个开场白` }}
+          </button>
         </div>
       </AppCard>
 
@@ -550,7 +591,7 @@ onMounted(loadData)
         <div v-else class="space-y-2">
           <div
             v-for="entry in chatList"
-            :key="entry.file_name"
+            :key="`${entry.avatar || character.avatar}:${entry.file_name}`"
             class="grid grid-cols-1 items-center gap-x-3 gap-y-1.5 rounded-lg bg-surface-sunken px-3 py-2.5 ring-1 ring-border-subtle transition-colors hover:ring-brand-500/30 sm:grid-cols-[auto_1fr_auto_auto_auto]"
           >
             <img
@@ -564,13 +605,13 @@ onMounted(loadData)
             <div class="min-w-0">
               <button
                 class="block w-full truncate text-left text-sm font-medium text-ink-primary transition-colors hover:text-brand-400"
-                @click="openChat(entry.file_name)"
+                @click="openChat(entry)"
               >{{ getChatTitle(entry) }}</button>
               <p class="mt-0.5 text-xs text-ink-muted line-clamp-1">{{ entry.mes || '(暂无消息)' }}</p>
             </div>
             <span class="text-[11px] tabular-nums text-ink-muted sm:text-right">{{ entry.chat_items || 0 }} 条</span>
             <span class="text-[11px] tabular-nums text-ink-muted sm:text-right">{{ formatDateTime(entry.last_mes) }}</span>
-            <button class="justify-self-start text-xs text-brand-300 hover:text-brand-200 sm:justify-self-end" @click="openChat(entry.file_name)">继续</button>
+            <button class="justify-self-start text-xs text-brand-300 hover:text-brand-200 sm:justify-self-end" @click="openChat(entry)">继续</button>
           </div>
         </div>
       </AppCard>

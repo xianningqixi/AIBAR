@@ -8,7 +8,10 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
+import AppFormField from '@/components/ui/AppFormField.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import AppSegmentedControl from '@/components/ui/AppSegmentedControl.vue'
+import SearchInput from '@/components/ui/SearchInput.vue'
 import type { WorldInfoEntry, WorldInfoFile } from '@/api/types'
 import {
   deleteWorldInfo,
@@ -16,15 +19,27 @@ import {
   importWorldInfo,
   saveWorldInfo,
 } from '@/api/worldInfo'
+import { generateReply } from '@/api/generate'
 import { getApiErrorMessage } from '@/api/client'
+import { buildWorldbookExtractPayload, parseExtractedWorldEntries } from '@/lib/aiDraft'
 import { clearWorldInfoCache } from '@/lib/worldInfoMatch'
 import WorldInfoEditor from '@/components/world/WorldInfoEditor.vue'
+import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { useWorldInfoStore } from '@/stores/worldInfo'
 
 const ui = useUiStore()
 const router = useRouter()
+const models = useModelProfilesStore()
 const worldInfo = useWorldInfoStore()
 const worlds = computed(() => worldInfo.worlds)
+const worldSearch = ref('')
+const filteredWorlds = computed(() => {
+  const q = worldSearch.value.trim().toLowerCase()
+  if (!q) return worlds.value
+  return worlds.value.filter((w) =>
+    (w.name || w.file_id).toLowerCase().includes(q) || w.file_id.toLowerCase().includes(q),
+  )
+})
 
 const selectedWorld = ref('')
 const worldFile = ref<WorldInfoFile | null>(null)
@@ -33,6 +48,10 @@ const worldMode = ref<'entry' | 'json'>('entry')
 const worldJson = ref('')
 const deleteDialogOpen = ref(false)
 const helpDialogOpen = ref(false)
+const extractDialogOpen = ref(false)
+const extractSourceText = ref('')
+const extractProfileId = ref('')
+const extractingEntries = ref(false)
 
 const worldJsonValid = computed(() => {
   if (!worldJson.value.trim()) return true
@@ -91,7 +110,9 @@ async function selectWorld(name: string) {
   try {
     const data = await getWorldInfo(name)
     worldFile.value = data
-    worldJson.value = JSON.stringify(data, null, 2)
+    if (worldMode.value === 'json') {
+      worldJson.value = JSON.stringify(data, null, 2)
+    }
   } catch (e: unknown) {
     ui.addToast(`读取失败：${getApiErrorMessage(e)}`, 'error')
   }
@@ -234,13 +255,80 @@ async function writeSampleWorld() {
 
 function exportWorld() {
   if (!selectedWorld.value || !worldFile.value) return
-  const blob = new Blob([JSON.stringify(worldFile.value, null, 2)], { type: 'application/json' })
+  const jsonContent = worldMode.value === 'json' && worldJsonValid.value && worldJson.value.trim()
+    ? worldJson.value
+    : JSON.stringify(worldFile.value, null, 2)
+  const blob = new Blob([jsonContent], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = `${selectedWorld.value}.json`
   link.click()
   URL.revokeObjectURL(url)
+}
+
+function openExtractDialog() {
+  if (!selectedWorld.value || !worldFile.value) {
+    ui.addToast('请先选择或新建一本世界书', 'warning')
+    return
+  }
+  if (!extractProfileId.value) {
+    extractProfileId.value = models.activeProfileId || models.enabledProfiles[0]?.id || ''
+  }
+  extractDialogOpen.value = true
+}
+
+async function runAiExtractEntries() {
+  if (!selectedWorld.value || !worldFile.value) return
+  if (!extractSourceText.value.trim()) {
+    ui.addToast('请先粘贴需要提取设定的文本', 'warning')
+    return
+  }
+  const profile = models.getProfile(extractProfileId.value) || models.activeProfile
+  if (!profile?.id) {
+    ui.addToast('暂无可用模型，请先配置共享模型', 'warning')
+    return
+  }
+  extractingEntries.value = true
+  try {
+    const reqPayload = buildWorldbookExtractPayload(profile, extractSourceText.value, selectedWorld.value)
+    const reply = await generateReply(reqPayload)
+    const extracted = parseExtractedWorldEntries(reply)
+    if (!extracted.length) {
+      throw new Error('未能从文本中提炼出有效设定条目')
+    }
+    const currentEntries = worldEntries(worldFile.value)
+    const maxUid = currentEntries.reduce((max, item) => {
+      const uid = Number(item.uid)
+      return Number.isFinite(uid) && uid > max ? uid : max
+    }, -1)
+
+    let nextFile: WorldInfoFile
+    if (Array.isArray(worldFile.value.entries)) {
+      const appended = extracted.map((entry, idx) => ({ ...entry, uid: maxUid + 1 + idx }))
+      nextFile = { ...worldFile.value, entries: [...worldFile.value.entries, ...appended] }
+    } else {
+      const nextObj: Record<string, WorldInfoEntry> = {
+        ...((worldFile.value.entries as Record<string, WorldInfoEntry>) || {}),
+      }
+      extracted.forEach((entry, idx) => {
+        const uid = maxUid + 1 + idx
+        nextObj[String(uid)] = { ...entry, uid }
+      })
+      nextFile = { ...worldFile.value, entries: nextObj }
+    }
+    worldFile.value = nextFile
+    if (worldMode.value === 'json') {
+      worldJson.value = JSON.stringify(nextFile, null, 2)
+    }
+    extractDialogOpen.value = false
+    extractSourceText.value = ''
+    ui.addToast(`AI 已提取并填入 ${extracted.length} 条设定条目，请检查后点击保存`, 'success')
+  } catch (e: unknown) {
+    ui.addToast(`AI 提取失败：${getApiErrorMessage(e)}`, 'error')
+  } finally {
+    extractingEntries.value = false
+  }
 }
 
 function switchWorldMode(mode: 'entry' | 'json') {
@@ -260,7 +348,10 @@ function switchWorldMode(mode: 'entry' | 'json') {
 }
 
 onMounted(async () => {
-  await loadWorlds(false)
+  await Promise.all([
+    loadWorlds(false),
+    models.load().catch(() => undefined),
+  ])
 })
 </script>
 
@@ -324,10 +415,13 @@ onMounted(async () => {
           </div>
         </details>
       </div>
+      <div v-if="worlds.length > 0" class="mb-2.5">
+        <SearchInput v-model="worldSearch" placeholder="搜索世界书…" />
+      </div>
       <div v-if="worldLoading" class="text-xs text-ink-muted">加载中…</div>
-      <div v-else class="space-y-1">
+      <div v-else class="max-h-[60vh] overflow-y-auto space-y-1 pr-1">
         <button
-          v-for="world in worlds"
+          v-for="world in filteredWorlds"
           :key="world.file_id"
           :class="[
             'relative w-full text-left px-3 py-2 rounded-lg text-sm truncate transition-colors',
@@ -359,6 +453,14 @@ onMounted(async () => {
           <p class="text-xs text-ink-muted mt-0.5">条目编辑器 / 原始 JSON 双视图,保存后写回原文件。</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+          <AppButton
+            v-if="selectedWorld && worldFile"
+            size="sm"
+            variant="secondary"
+            @click="openExtractDialog"
+          >
+            AI 从文本提取条目
+          </AppButton>
           <AppSegmentedControl
             :model-value="worldMode"
             :options="[
@@ -388,7 +490,7 @@ onMounted(async () => {
           v-if="worldMode === 'entry' && worldFile"
           :file="worldFile"
           class="flex-1"
-          @update="(f) => { worldFile = f; worldJson = JSON.stringify(f, null, 2) }"
+          @update="(f) => { worldFile = f }"
         />
         <AppTextarea
           v-else
@@ -415,6 +517,36 @@ onMounted(async () => {
       <template #footer>
         <AppButton size="sm" variant="secondary" @click="deleteDialogOpen = false">取消</AppButton>
         <AppButton size="sm" variant="danger" @click="deleteWorld">确认删除</AppButton>
+      </template>
+    </AppDialog>
+
+    <AppDialog v-model="extractDialogOpen" title="AI 从长文本提取世界书条目" size="lg">
+      <div class="space-y-4">
+        <p class="text-xs leading-relaxed text-ink-secondary">
+          粘贴小说正文、世界观大纲或人物势力设定，AI 将自动拆解为常驻基调条目与关键词触发条目，并追加到当前世界书「{{ selectedWorld }}」。
+        </p>
+        <AppFormField label="提取模型">
+          <AppSelect v-model="extractProfileId">
+            <option v-for="p in models.enabledProfiles" :key="p.id" :value="p.id">
+              {{ p.name }} · {{ p.model }}
+            </option>
+          </AppSelect>
+        </AppFormField>
+        <AppFormField label="设定或小说文本" required>
+          <AppTextarea
+            v-model="extractSourceText"
+            :rows="10"
+            placeholder="在此粘贴设定集、地点介绍、势力规则或小说片段（最多读取前 16,000 字）…"
+          />
+        </AppFormField>
+      </div>
+      <template #footer>
+        <AppButton size="sm" variant="secondary" :disabled="extractingEntries" @click="extractDialogOpen = false">
+          取消
+        </AppButton>
+        <AppButton size="sm" variant="gradient" :loading="extractingEntries" @click="runAiExtractEntries">
+          {{ extractingEntries ? '正在提炼条目…' : '提取并填入世界书' }}
+        </AppButton>
       </template>
     </AppDialog>
 

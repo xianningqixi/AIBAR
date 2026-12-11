@@ -13,6 +13,8 @@ export interface CharacterBookAnalysis {
   reasons: CharacterBookCompatibilityReason[]
 }
 
+const bookAnalysisCache = new WeakMap<object, CharacterBookAnalysis>()
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -25,8 +27,12 @@ function asStringList(value: unknown): string[] {
     : []
 }
 
-function asFiniteNumber(value: unknown): number | undefined {
-  const number = Number(value)
+export function asFiniteNumber(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return undefined
+  }
+  if (typeof value === 'string' && !value.trim()) return undefined
+  const number = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(number) ? number : undefined
 }
 
@@ -41,6 +47,11 @@ export function normalizeCharacterBookEntry(entry: Record<string, unknown>): Wor
   const extensions = asRecord(entry.extensions)
   const order = asFiniteNumber(entry.insertion_order ?? entry.order)
   const selectiveLogic = asFiniteNumber(extensions.selectiveLogic ?? entry.selectiveLogic)
+  const caseSensitive = typeof entry.case_sensitive === 'boolean'
+    ? entry.case_sensitive
+    : typeof extensions.case_sensitive === 'boolean'
+      ? extensions.case_sensitive
+      : undefined
 
   return {
     ...entry,
@@ -54,11 +65,19 @@ export function normalizeCharacterBookEntry(entry: Record<string, unknown>): Wor
     selective: entry.selective === true,
     selectiveLogic,
     ignoreBudget: extensions.ignore_budget === true || entry.ignoreBudget === true,
+    ...(caseSensitive !== undefined ? { case_sensitive: caseSensitive } : {}),
+    extensions,
     order,
   }
 }
 
 export function analyzeCharacterBook(character: Character | null): CharacterBookAnalysis {
+  const rawBook = character?.data?.character_book
+  if (rawBook && typeof rawBook === 'object') {
+    const cached = bookAnalysisCache.get(rawBook)
+    if (cached) return cached
+  }
+
   const rawEntries = sourceEntries(character)
   const reasons = new Set<CharacterBookCompatibilityReason>()
 
@@ -77,26 +96,31 @@ export function analyzeCharacterBook(character: Character | null): CharacterBook
     }
 
     const extensionPosition = asFiniteNumber(extensions.position)
-    const depth = asFiniteNumber(extensions.depth)
     if (extensionPosition !== undefined && ![0, 1].includes(extensionPosition)) {
       reasons.add(extensionPosition === 4 ? 'depth-injection' : 'unsupported-position')
     }
-    if (depth !== undefined && depth !== 4) reasons.add('depth-injection')
 
     const position = entry.position
     if (
       position !== undefined
       && position !== null
+      && position !== ''
       && ![0, 1, 'before_char', 'after_char'].includes(position as number | string)
     ) {
       reasons.add(position === 'at_depth' ? 'depth-injection' : 'unsupported-position')
     }
   }
 
-  return {
+  const analysis: CharacterBookAnalysis = {
     entries: rawEntries.map(normalizeCharacterBookEntry),
     entryCount: rawEntries.length,
     requiresCompatibility: reasons.size > 0,
     reasons: [...reasons],
   }
+
+  if (rawBook && typeof rawBook === 'object') {
+    bookAnalysisCache.set(rawBook, analysis)
+  }
+
+  return analysis
 }

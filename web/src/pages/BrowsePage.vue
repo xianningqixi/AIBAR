@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCharactersStore } from '@/stores/characters'
 import { useUiStore } from '@/stores/ui'
 import { useModelProfilesStore } from '@/stores/modelProfiles'
 import { useSessionStore } from '@/stores/session'
 import type { Character, CharacterStartSelection, ChatEntry, ModelProfile, StoryCard } from '@/api/types'
+import { fetchCharacterSessions, type CharacterSessionEntry } from '@/api/characters'
 import { useStoriesStore } from '@/stores/stories'
 import CharacterStartDialog from '@/components/chat/CharacterStartDialog.vue'
 import StCompatibilityDialog from '@/components/chat/StCompatibilityDialog.vue'
@@ -29,6 +30,7 @@ import {
   findLatestChatForCharacter,
   uniqueBrowseStories,
   uniqueRecentChatsByCharacter,
+  zhCollator,
 } from '@/lib/browseCharacters'
 import { createChatFromCharacter } from '@/lib/storyStart'
 import { analyzeCharacterRuntime } from '@/lib/characterRuntime'
@@ -72,20 +74,29 @@ const detailOpen = ref(false)
 const detailCharacter = ref<Character | null>(null)
 const detailLoading = ref(false)
 const detailError = ref('')
+const detailSessions = ref<CharacterSessionEntry[]>([])
+const detailSessionsLoading = ref(false)
 let detailRequest = 0
 const detailAnalysis = computed(() => detailCharacter.value && !detailLoading.value && !detailError.value
   ? analyzeCharacterRuntime(detailCharacter.value) : null)
 const detailLatestChatInfo = computed(() => findLatestChatForCharacter(detailCharacter.value, chatEntries.value, store.list))
 const modelPickerOpen = ref(false)
+const allTagsDrawerOpen = ref(false)
+const allTagsSearch = ref('')
 const searchQuery = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const debouncedSearch = ref(searchQuery.value)
 const BROWSE_PAGE_BATCH = 24
+const SECONDARY_TAB_BATCH = 36
 const visibleCharCount = ref(BROWSE_PAGE_BATCH)
+const visibleStoryCount = ref(SECONDARY_TAB_BATCH)
+const visibleChatCount = ref(SECONDARY_TAB_BATCH)
 const brokenChatThumbs = ref<Record<string, boolean>>({})
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
 watch(searchQuery, (next) => {
   visibleCharCount.value = BROWSE_PAGE_BATCH
+  visibleStoryCount.value = SECONDARY_TAB_BATCH
+  visibleChatCount.value = SECONDARY_TAB_BATCH
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
   if (!next.trim()) {
     debouncedSearch.value = ''
@@ -161,7 +172,7 @@ const characterVariantLabels = computed(() => {
   const labels = new Map<string, string>()
   for (const group of groups.values()) {
     if (group.length < 2) continue
-    group.sort((a, b) => a.avatar.localeCompare(b.avatar))
+    group.sort((a, b) => zhCollator.compare(a.avatar, b.avatar))
     group.forEach((character, index) => labels.set(character.avatar, `同名版本 ${index + 1}`))
   }
   return labels
@@ -225,7 +236,7 @@ function toggleCharTag(tag: string) {
     : [...activeCharTags.value, tag]
 }
 
-const popularTags = computed(() => {
+const allCharacterTags = computed(() => {
   const counter = new Map<string, number>()
   for (const c of store.browseCharacters) {
     const tags = c.tags?.length ? c.tags : c.data?.tags || []
@@ -236,9 +247,25 @@ const popularTags = computed(() => {
     }
   }
   return [...counter.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 24)
+    .sort((a, b) => b[1] - a[1] || zhCollator.compare(a[0], b[0]))
     .map(([tag, count]) => ({ tag, count }))
+})
+
+const popularTags = computed(() => allCharacterTags.value.slice(0, 24))
+
+const pinnedExtraTags = computed(() => {
+  if (!activeCharTags.value.length) return []
+  const popularSet = new Set(popularTags.value.map((item) => item.tag))
+  const countMap = new Map(allCharacterTags.value.map((item) => [item.tag, item.count]))
+  return activeCharTags.value
+    .filter((tag) => !popularSet.has(tag))
+    .map((tag) => ({ tag, count: countMap.get(tag) || 0 }))
+})
+
+const filteredDrawerTags = computed(() => {
+  const q = allTagsSearch.value.trim().toLowerCase()
+  if (!q) return allCharacterTags.value
+  return allCharacterTags.value.filter((item) => item.tag.toLowerCase().includes(q))
 })
 
 async function resolveRuntime(character: Character, chat = ''): Promise<boolean> {
@@ -253,11 +280,41 @@ async function openCharacter(character: Character) {
   detailCharacter.value = character
   detailError.value = ''
   detailLoading.value = true
+  detailSessions.value = []
+  detailSessionsLoading.value = true
   detailOpen.value = true
+
+  void fetchCharacterSessions(character.avatar, character.content_hash)
+    .then((sessions) => {
+      if (request === detailRequest && detailOpen.value) {
+        detailSessions.value = sessions
+      }
+    })
+    .catch(() => {
+      if (request === detailRequest && detailOpen.value) {
+        detailSessions.value = []
+      }
+    })
+    .finally(() => {
+      if (request === detailRequest) detailSessionsLoading.value = false
+    })
+
   try {
     const fullCharacter = await store.ensureFullCharacter(character.avatar)
     if (request !== detailRequest || !detailOpen.value) return
     detailCharacter.value = fullCharacter
+    if (!character.content_hash && fullCharacter.content_hash) {
+      detailSessionsLoading.value = true
+      void fetchCharacterSessions(fullCharacter.avatar, fullCharacter.content_hash)
+        .then((sessions) => {
+          if (request === detailRequest && detailOpen.value) {
+            detailSessions.value = sessions
+          }
+        })
+        .finally(() => {
+          if (request === detailRequest) detailSessionsLoading.value = false
+        })
+    }
   } catch (e: unknown) {
     if (request === detailRequest && detailOpen.value) detailError.value = `读取角色卡失败：${getApiErrorMessage(e)}`
   } finally {
@@ -321,14 +378,16 @@ async function continueCharacterDetails() {
   startDialogOpen.value = true
 }
 
-async function resumeCharacterDetails(entry: ChatEntry) {
-  if (!entry.avatar || compatLaunching.value) return
+async function resumeCharacterDetails(entry: ChatEntry | CharacterSessionEntry) {
+  const targetAvatar = entry.avatar || detailCharacter.value?.avatar || ''
+  if (!targetAvatar || compatLaunching.value) return
+  const targetChatId = entry.file_id || stripJsonlName(entry.file_name)
   if (detailAnalysis.value?.requiresCompatibility) {
     try {
-      const target = entry.avatar === detailCharacter.value?.avatar
-        ? detailCharacter.value
-        : await store.ensureFullCharacter(entry.avatar)
-      await launchCompatibilityCharacter(target, entry.file_name)
+      const target = targetAvatar === detailCharacter.value?.avatar
+        ? detailCharacter.value!
+        : await store.ensureFullCharacter(targetAvatar)
+      await launchCompatibilityCharacter(target, targetChatId)
     } catch (e: unknown) {
       ui.addToast(`读取角色卡失败：${getApiErrorMessage(e)}`, 'error')
     }
@@ -336,8 +395,8 @@ async function resumeCharacterDetails(entry: ChatEntry) {
   }
   detailOpen.value = false
   router.push({
-    path: `/chat/${encodeURIComponent(entry.avatar)}`,
-    query: { chat: stripJsonlName(entry.file_name) },
+    path: `/chat/${encodeURIComponent(targetAvatar)}`,
+    query: { chat: targetChatId },
   })
 }
 
@@ -467,11 +526,11 @@ function charLastChatMs(c: Character): number {
 const sortedCharacters = computed(() => {
   const list = [...store.browseCharacters]
   if (charSort.value === 'recent') {
-    list.sort((a, b) => charLastChatMs(b) - charLastChatMs(a) || a.name.localeCompare(b.name))
+    list.sort((a, b) => charLastChatMs(b) - charLastChatMs(a) || zhCollator.compare(a.name, b.name))
   } else if (charSort.value === 'popular') {
-    list.sort((a, b) => (Number(b.chat_size) || 0) - (Number(a.chat_size) || 0) || a.name.localeCompare(b.name))
+    list.sort((a, b) => (Number(b.chat_size) || 0) - (Number(a.chat_size) || 0) || zhCollator.compare(a.name, b.name))
   } else if (charSort.value === 'name') {
-    list.sort((a, b) => a.name.localeCompare(b.name))
+    list.sort((a, b) => zhCollator.compare(a.name, b.name))
   } else {
     list.sort((a, b) => {
       const favDiff = (b.fav === 'true' ? 1 : 0) - (a.fav === 'true' ? 1 : 0)
@@ -479,7 +538,7 @@ const sortedCharacters = computed(() => {
       const ac = Number(a.chat_size) || 0
       const bc = Number(b.chat_size) || 0
       if (ac !== bc) return bc - ac
-      return a.name.localeCompare(b.name)
+      return zhCollator.compare(a.name, b.name)
     })
   }
   return list
@@ -515,6 +574,47 @@ const filteredCharacters = computed(() => {
 
 const visibleCharacters = computed(() => filteredCharacters.value.slice(0, visibleCharCount.value))
 
+const detailIndex = computed(() => {
+  if (!detailCharacter.value) return -1
+  return filteredCharacters.value.findIndex((c) => c.avatar === detailCharacter.value!.avatar)
+})
+const hasPrevDetail = computed(() => detailIndex.value > 0)
+const hasNextDetail = computed(() => (
+  detailIndex.value >= 0 && detailIndex.value < filteredCharacters.value.length - 1
+))
+
+function flipDetailCharacter(delta: -1 | 1) {
+  const nextIdx = detailIndex.value + delta
+  if (nextIdx < 0 || nextIdx >= filteredCharacters.value.length) return
+  if (nextIdx >= visibleCharCount.value) {
+    visibleCharCount.value = Math.min(filteredCharacters.value.length, nextIdx + BROWSE_PAGE_BATCH)
+  }
+  void openCharacter(filteredCharacters.value[nextIdx])
+}
+
+watch([charFilter, charSort, activeCharTags], () => {
+  visibleCharCount.value = BROWSE_PAGE_BATCH
+})
+
+function ensureViewportFilled() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  void nextTick(() => {
+    if (
+      activeTab.value === 'characters'
+      && !loading.value
+      && visibleCharCount.value < filteredCharacters.value.length
+      && document.documentElement.scrollHeight <= window.innerHeight + 160
+    ) {
+      visibleCharCount.value = Math.min(
+        filteredCharacters.value.length,
+        visibleCharCount.value + BROWSE_PAGE_BATCH,
+      )
+    }
+  })
+}
+
+watch([() => filteredCharacters.value.length, visibleCharCount, activeTab, loading], ensureViewportFilled)
+
 const filteredStories = computed(() => {
   if (!debouncedSearch.value.trim()) return stories.value
   return stories.value.filter((s) =>
@@ -522,12 +622,16 @@ const filteredStories = computed(() => {
   )
 })
 
+const visibleStories = computed(() => filteredStories.value.slice(0, visibleStoryCount.value))
+
 const filteredChats = computed(() => {
   if (!debouncedSearch.value.trim()) return sortedChats.value
   return sortedChats.value.filter((entry) =>
     includesQuery([getChatTitle(entry), getChatCharacterName(entry), entry.mes]),
   )
 })
+
+const visibleChats = computed(() => filteredChats.value.slice(0, visibleChatCount.value))
 
 const charFilterOptions = [
   { value: 'all' as const, label: '全部' },
@@ -702,7 +806,8 @@ onMounted(() => { void loadBrowseData() })
                   loading="lazy"
                   decoding="async"
                   alt=""
-                  class="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
+                  class="h-10 w-10 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle transition"
+                  :class="ui.privacyBlur ? 'blur-sm group-hover:blur-none' : ''"
                   @error="brokenChatThumbs[entry.avatar || entry.file_name] = true"
                 />
                 <div v-else class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500/30 to-accent-500/20 text-xl ring-1 ring-border-subtle">💬</div>
@@ -779,6 +884,19 @@ onMounted(() => { void loadBrowseData() })
                   <option v-for="o in charSortOptions" :key="o.key" :value="o.key">排序 · {{ o.label }}</option>
                 </AppSelect>
                 <button
+                  type="button"
+                  :class="[
+                    'hidden h-10 shrink-0 items-center rounded-xl px-3 md:inline-flex text-sm font-medium ring-1 transition-all',
+                    ui.privacyBlur
+                      ? 'bg-brand-500/20 text-brand-200 ring-brand-500/40'
+                      : 'text-ink-secondary ring-border-subtle hover:bg-ink-primary/5 hover:text-ink-primary',
+                  ]"
+                  :aria-pressed="ui.privacyBlur"
+                  @click="ui.togglePrivacyBlur()"
+                >
+                  隐私模糊
+                </button>
+                <button
                   :class="[
                     'hidden h-10 shrink-0 items-center rounded-xl px-3 md:inline-flex text-sm font-medium ring-1 transition-all',
                     noImage
@@ -792,7 +910,7 @@ onMounted(() => { void loadBrowseData() })
                 </button>
               </div>
 
-              <!-- 标签单行横滑 -->
+              <!-- 标签单行横滑 + 置顶已选标签 + 全部标签抽屉入口 -->
               <div
                 v-if="popularTags.length"
                 class="relative -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -804,7 +922,24 @@ onMounted(() => { void loadBrowseData() })
                   class="shrink-0 rounded-full bg-brand-500/10 px-3.5 py-1.5 text-sm font-medium text-brand-300 ring-1 ring-brand-500/40 transition-all"
                   @click="activeCharTags = []"
                 >
-                  清除筛选
+                  清除筛选 ({{ activeCharTags.length }})
+                </button>
+                <button
+                  v-if="allCharacterTags.length > 24"
+                  type="button"
+                  class="shrink-0 rounded-full bg-surface px-3.5 py-1.5 text-sm font-medium text-brand-300 ring-1 ring-brand-500/35 transition-all hover:bg-brand-500/10"
+                  @click="allTagsDrawerOpen = true"
+                >
+                  全部标签 ({{ allCharacterTags.length }})
+                </button>
+                <button
+                  v-for="t in pinnedExtraTags"
+                  :key="`pinned:${t.tag}`"
+                  class="shrink-0 rounded-full bg-brand-500/15 px-3.5 py-1.5 text-sm font-medium text-brand-200 ring-1 ring-brand-500/60 transition-all"
+                  :aria-pressed="true"
+                  @click="toggleCharTag(t.tag)"
+                >
+                  #{{ t.tag }} <span v-if="t.count" class="ml-0.5 text-ink-muted">{{ t.count }}</span> ✕
                 </button>
                 <button
                   v-for="t in popularTags"
@@ -914,9 +1049,16 @@ onMounted(() => { void loadBrowseData() })
                 </template>
               </AppEmpty>
 
-              <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <BrowseStoryCard v-for="(story, index) in filteredStories" :key="story.id" :story="story" :character="getStoryCharacter(story)" :eager="index < 3" @click="openStoryDetail(story)" />
-              </div>
+              <template v-else>
+                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <BrowseStoryCard v-for="(story, index) in visibleStories" :key="story.id" :story="story" :character="getStoryCharacter(story)" :eager="index < 3" @click="openStoryDetail(story)" />
+                </div>
+                <div v-if="filteredStories.length > visibleStoryCount" class="mt-6 flex justify-center">
+                  <AppButton variant="secondary" size="md" @click="visibleStoryCount += SECONDARY_TAB_BATCH">
+                    加载更多故事（已显示 {{ visibleStories.length }} / {{ filteredStories.length }}）
+                  </AppButton>
+                </div>
+              </template>
             </section>
 
             <!-- 聊天记录列表 -->
@@ -949,37 +1091,47 @@ onMounted(() => { void loadBrowseData() })
                 </template>
               </AppEmpty>
 
-              <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <button
-                  v-for="entry in filteredChats"
-                  :key="entry.avatar ? `${entry.avatar}:${entry.file_name}` : entry.file_name"
-                  class="flex h-full flex-col rounded-2xl bg-surface p-5 text-left shadow-sm ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-                  @click="openChatEntry(entry)"
-                >
-                  <div class="flex gap-4">
-                    <img
-                      v-if="chatThumbnail(entry)"
-                      :src="chatThumbnail(entry)"
-                      loading="lazy"
-                      decoding="async"
-                      alt=""
-                      class="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
-                    />
-                    <div v-else class="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500/30 to-accent-500/20 text-2xl ring-1 ring-border-subtle">💬</div>
-                    <div class="min-w-0 flex-1">
-                      <h4 class="truncate text-base font-semibold text-ink-primary">{{ getChatTitle(entry) }}</h4>
-                      <p class="mt-1 truncate text-sm text-ink-muted">{{ getChatCharacterName(entry) }}</p>
-                      <p class="mt-2 min-h-[2.75rem] text-sm text-ink-secondary line-clamp-2 leading-relaxed">
-                        {{ entry.mes || '这条聊天还没有可预览的最后消息。' }}
-                      </p>
+              <template v-else>
+                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <button
+                    v-for="entry in visibleChats"
+                    :key="entry.avatar ? `${entry.avatar}:${entry.file_name}` : entry.file_name"
+                    style="content-visibility: auto; contain-intrinsic-size: 164px;"
+                    class="group flex h-full flex-col rounded-2xl bg-surface p-5 text-left shadow-sm ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                    @click="openChatEntry(entry)"
+                  >
+                    <div class="flex gap-4">
+                      <img
+                        v-if="chatThumbnail(entry) && !brokenChatThumbs[entry.avatar || entry.file_name]"
+                        :src="chatThumbnail(entry)"
+                        loading="lazy"
+                        decoding="async"
+                        alt=""
+                        class="h-16 w-16 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle transition"
+                        :class="ui.privacyBlur ? 'blur-md hover:blur-none group-hover:blur-none' : ''"
+                        @error="brokenChatThumbs[entry.avatar || entry.file_name] = true"
+                      />
+                      <div v-else class="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500/30 to-accent-500/20 text-2xl ring-1 ring-border-subtle">💬</div>
+                      <div class="min-w-0 flex-1">
+                        <h4 class="truncate text-base font-semibold text-ink-primary">{{ getChatTitle(entry) }}</h4>
+                        <p class="mt-1 truncate text-sm text-ink-muted">{{ getChatCharacterName(entry) }}</p>
+                        <p class="mt-2 min-h-[2.75rem] text-sm text-ink-secondary line-clamp-2 leading-relaxed">
+                          {{ entry.mes || '这条聊天还没有可预览的最后消息。' }}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <div class="mt-auto flex items-center justify-between pt-3 text-xs text-ink-muted">
-                    <span>{{ entry.chat_items || 0 }} 条 · {{ entry.file_size || '未知大小' }}</span>
-                    <span>{{ formatRelative(entry.last_mes) }}</span>
-                  </div>
-                </button>
-              </div>
+                    <div class="mt-auto flex items-center justify-between pt-3 text-xs text-ink-muted">
+                      <span>{{ entry.chat_items || 0 }} 条 · {{ entry.file_size || '未知大小' }}</span>
+                      <span>{{ formatRelative(entry.last_mes) }}</span>
+                    </div>
+                  </button>
+                </div>
+                <div v-if="filteredChats.length > visibleChatCount" class="mt-6 flex justify-center">
+                  <AppButton variant="secondary" size="md" @click="visibleChatCount += SECONDARY_TAB_BATCH">
+                    加载更多聊天记录（已显示 {{ visibleChats.length }} / {{ filteredChats.length }}）
+                  </AppButton>
+                </div>
+              </template>
             </section>
           </div>
       </div>
@@ -989,9 +1141,46 @@ onMounted(() => { void loadBrowseData() })
           <div><label for="browse-mobile-sort" class="mb-2 block text-sm font-medium">角色排序</label><AppSelect id="browse-mobile-sort" v-model="charSort"><option v-for="o in charSortOptions" :key="o.key" :value="o.key">{{ o.label }}</option></AppSelect></div>
           <AppCheckbox v-model="noImage">无图模式</AppCheckbox>
           <p class="text-xs leading-5 text-ink-muted">隐藏封面，以更紧凑的列表浏览角色。</p>
+          <AppCheckbox :model-value="ui.privacyBlur" @update:model-value="ui.setPrivacyBlur($event)">隐私模糊封面</AppCheckbox>
+          <p class="text-xs leading-5 text-ink-muted">将所有封面高斯模糊处理，鼠标悬停或进入详情时恢复清晰。</p>
         </div>
         <template #footer><AppButton class="w-full" @click="displayOptionsOpen = false">完成</AppButton></template>
       </AppDrawer>
+
+      <AppDrawer v-model="allTagsDrawerOpen" :title="`全部角色标签 (${allCharacterTags.length})`" padded>
+        <div class="space-y-4">
+          <SearchInput v-model="allTagsSearch" placeholder="搜索标签名称…" />
+          <div v-if="activeCharTags.length" class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-brand-300">已选 {{ activeCharTags.length }} 个标签（满足任一即可）</span>
+            <button type="button" class="text-ink-muted hover:text-ink-primary" @click="activeCharTags = []">清空已选</button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="item in filteredDrawerTags"
+              :key="item.tag"
+              type="button"
+              :class="[
+                'inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition-colors',
+                activeCharTags.includes(item.tag)
+                  ? 'bg-brand-500/15 text-brand-300 ring-brand-500/60'
+                  : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary hover:ring-brand-500/35',
+              ]"
+              :aria-pressed="activeCharTags.includes(item.tag)"
+              @click="toggleCharTag(item.tag)"
+            >
+              #{{ item.tag }} <span class="ml-1 text-ink-muted">{{ item.count }}</span>
+            </button>
+            <p v-if="!filteredDrawerTags.length" class="w-full py-6 text-center text-xs text-ink-muted">没有找到匹配的标签</p>
+          </div>
+        </div>
+        <template #footer>
+          <div class="flex gap-2">
+            <AppButton v-if="activeCharTags.length" variant="secondary" class="flex-1" @click="activeCharTags = []">重置标签</AppButton>
+            <AppButton class="flex-1" @click="allTagsDrawerOpen = false">查看 {{ filteredCharacters.length }} 个角色</AppButton>
+          </div>
+        </template>
+      </AppDrawer>
+
       <DefaultModelPicker v-model="modelPickerOpen" />
       <CharacterDetailDialog
         v-model="detailOpen"
@@ -999,12 +1188,18 @@ onMounted(() => { void loadBrowseData() })
         :analysis="detailAnalysis"
         :latest-chat="detailLatestChatInfo.latest"
         :chat-count="detailLatestChatInfo.count"
+        :sessions="detailSessions"
+        :sessions-loading="detailSessionsLoading"
+        :has-prev="hasPrevDetail"
+        :has-next="hasNextDetail"
         :loading="detailLoading"
         :error="detailError"
         :busy="compatLaunching"
         @start="continueCharacterDetails"
         @resume="resumeCharacterDetails"
         @retry="retryCharacterDetails"
+        @prev="flipDetailCharacter(-1)"
+        @next="flipDetailCharacter(1)"
       />
       <CharacterStartDialog
         v-model="startDialogOpen"

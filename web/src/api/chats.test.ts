@@ -108,4 +108,37 @@ describe('ST chat round-trip', () => {
       }),
     }))
   })
+
+  it('omits duplicate mes and swipes from serverData in memory while preserving bookmarks on save', async () => {
+    vi.mocked(apiPost)
+      .mockResolvedValueOnce([
+        { chat_metadata: {} },
+        {
+          name: 'Card',
+          is_user: false,
+          mes: '很长的正文',
+          swipes: ['很长的正文', '候选二'],
+          swipe_id: 0,
+          extra: { aibar: { bookmarked: true } },
+        },
+      ])
+      .mockResolvedValueOnce({})
+
+    const loaded = await fetchChat('Card', 'chat', 'card.png')
+    expect(loaded.messages[0]?.bookmarked).toBe(true)
+    expect(loaded.messages[0]?.serverData).not.toHaveProperty('mes')
+    expect(loaded.messages[0]?.serverData).not.toHaveProperty('swipes')
+
+    await saveChat('Card', 'chat', 'card.png', loaded.messages, loaded.metadata, loaded.serverHeader)
+    const saveBody = vi.mocked(apiPost).mock.calls[1]?.[1] as {
+      chat: Array<Record<string, unknown>>
+    }
+    expect(saveBody.chat[1]).toEqual(expect.objectContaining({
+      mes: '很长的正文',
+      swipes: ['很长的正文', '候选二'],
+      extra: expect.objectContaining({
+        aibar: expect.objectContaining({ bookmarked: true }),
+      }),
+    }))
+  })
 })

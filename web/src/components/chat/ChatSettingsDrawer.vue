@@ -19,6 +19,7 @@ import AppTabs from '@/components/ui/AppTabs.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import ModPicker from '@/components/mods/ModPicker.vue'
+import ChatWorkbenchPanel from '@/components/chat/ChatWorkbenchPanel.vue'
 import { getApiErrorMessage } from '@/api/client'
 import { PROVIDER_VOICES, TTS_PROVIDERS } from '@/api/tts'
 import { formatModelPricing } from '@/lib/points'
@@ -42,14 +43,18 @@ const worldInfoStore = useWorldInfoStore()
 
 const worlds = computed(() => worldInfoStore.worlds)
 
-// 右侧高级抽屉分组：模型 / 身份 / 记忆 / 世界与 MOD / 语音
-const drawerTab = ref('model')
+// 右侧高级抽屉分组：模型 / 身份 / 记忆 / 世界与 MOD / 透视台 / 语音
+const drawerTab = computed({
+  get: () => ui.modelDrawerTab,
+  set: (val: string) => { ui.modelDrawerTab = val },
+})
 const drawerTabs = computed(() => {
   const items = [
     { key: 'model', label: '模型' },
     { key: 'persona', label: '身份' },
     { key: 'memory', label: '记忆' },
     { key: 'world', label: '世界与MOD' },
+    { key: 'workbench', label: '透视台' },
   ]
   // 语音配置只对管理员开放，非管理员不展示该分页
   if (session.isAdmin) items.push({ key: 'voice', label: '语音' })
@@ -490,6 +495,10 @@ function followDefaultTtsVoice() {
           <AppButton size="sm" variant="secondary" @click="navigateAndCloseDrawer('/worlds')">管理世界书</AppButton>
           <AppButton size="sm" variant="secondary" @click="navigateAndCloseDrawer('/mods')">管理 MOD</AppButton>
         </div>
+      </template>
+
+      <template v-else-if="drawerTab === 'workbench'">
+        <ChatWorkbenchPanel />
       </template>
 
       <template v-else-if="drawerTab === 'voice' && session.isAdmin">

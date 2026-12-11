@@ -2,16 +2,20 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useCharactersStore } from '@/stores/characters'
-import { useUiStore } from '@/stores/ui'
+import { useUiStore, sharedPrivacyBlur } from '@/stores/ui'
 import { useStoriesStore } from '@/stores/stories'
 import type { Character, StoryCard } from '@/api/types'
-import { getCharacterBrowseSummary, storyThumbnail } from '@/lib/characterMeta'
+import { getCharacterBrowseSummary, getCharacterTags, storyThumbnail } from '@/lib/characterMeta'
+import { zhCollator } from '@/lib/browseCharacters'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
+import SearchInput from '@/components/ui/SearchInput.vue'
 
 type CreateMode = 'simple' | 'advanced'
 type CreateKind = 'story' | 'character'
+
+const PAGE_BATCH = 24
 
 const route = useRoute()
 const router = useRouter()
@@ -31,6 +35,8 @@ function normalizeKind(value: unknown): CreateKind {
 
 const activeMode = ref<CreateMode>(normalizeMode(route.query.mode))
 const activeKind = ref<CreateKind>(normalizeKind(route.query.kind))
+const searchQuery = ref('')
+const visibleCount = ref(PAGE_BATCH)
 const brokenThumbs = ref<Record<string, boolean>>({})
 
 function formatChatFootprint(bytes?: number): string {
@@ -63,6 +69,10 @@ watch([activeMode, activeKind], ([mode, kind]) => {
   router.replace({ query: { ...route.query, mode, kind } })
 })
 
+watch([activeKind, searchQuery], () => {
+  visibleCount.value = PAGE_BATCH
+})
+
 const sortedStories = computed(() =>
   [...stories.value].sort((a, b) =>
     new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime(),
@@ -73,9 +83,41 @@ const sortedCharacters = computed(() =>
   [...chars.characters].sort((a, b) => {
     const favDiff = (b.fav === 'true' ? 1 : 0) - (a.fav === 'true' ? 1 : 0)
     if (favDiff !== 0) return favDiff
-    return a.name.localeCompare(b.name)
+    return zhCollator.compare(a.name, b.name)
   }),
 )
+
+const filteredStories = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return sortedStories.value
+  return sortedStories.value.filter((story) => {
+    const charName = getStoryCharacter(story)?.name || ''
+    return (
+      story.title.toLowerCase().includes(q)
+      || (story.summary || '').toLowerCase().includes(q)
+      || (story.scenario || '').toLowerCase().includes(q)
+      || charName.toLowerCase().includes(q)
+      || (story.tags || []).some((t) => t.toLowerCase().includes(q))
+    )
+  })
+})
+
+const filteredCharacters = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return sortedCharacters.value
+  return sortedCharacters.value.filter((c) => {
+    const tags = getCharacterTags(c)
+    return (
+      c.name.toLowerCase().includes(q)
+      || c.avatar.toLowerCase().includes(q)
+      || getCharacterBrowseSummary(c).toLowerCase().includes(q)
+      || tags.some((t) => t.toLowerCase().includes(q))
+    )
+  })
+})
+
+const visibleStories = computed(() => filteredStories.value.slice(0, visibleCount.value))
+const visibleCharacters = computed(() => filteredCharacters.value.slice(0, visibleCount.value))
 
 const activePlan = computed(() => {
   const modeLabel = activeMode.value === 'simple' ? '简易' : '高级'
@@ -169,103 +211,120 @@ onMounted(async () => {
     </AppPageHeader>
 
     <main class="page-shell space-y-6 animate-fade-in-up">
-        <!-- 创建向导：类型 + 方式 + 说明 + 主操作集中在一张卡里 -->
-        <section class="rounded-2xl bg-surface p-5 ring-1 ring-border-subtle md:p-6">
-          <div class="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-            <div class="min-w-0 space-y-4">
-              <div class="flex flex-col gap-4 md:flex-row md:flex-wrap md:gap-x-8">
-                <div class="w-full md:w-auto">
-                  <p class="mb-1.5 text-[11px] font-semibold text-ink-muted">创作什么</p>
-                  <div class="inline-flex w-full rounded-xl bg-surface-sunken p-1 ring-1 ring-border-subtle md:w-auto">
-                    <button
-                      v-for="kind in kindTabs"
-                      :key="kind.key"
-                      class="rounded-lg px-4 py-1.5 text-sm font-semibold transition-all"
-                      :class="activeKind === kind.key
-                        ? 'bg-brand-gradient text-white shadow-glow'
-                        : 'text-ink-secondary hover:text-ink-primary'"
-                      @click="activeKind = kind.key"
-                    >
-                      {{ kind.label }}
-                    </button>
-                  </div>
-                </div>
-                <div class="w-full md:w-auto">
-                  <p class="mb-1.5 text-[11px] font-semibold text-ink-muted">怎么开始</p>
-                  <div class="inline-flex w-full rounded-xl bg-surface-sunken p-1 ring-1 ring-border-subtle md:w-auto">
-                    <button
-                      v-for="mode in modeCards"
-                      :key="mode.key"
-                      class="rounded-lg px-4 py-1.5 text-sm font-semibold transition-all"
-                      :class="activeMode === mode.key
-                        ? 'bg-brand-gradient text-white shadow-glow'
-                        : 'text-ink-secondary hover:text-ink-primary'"
-                      :title="mode.description"
-                      @click="activeMode = mode.key"
-                    >
-                      {{ mode.title }}
-                    </button>
-                  </div>
+      <!-- 创建向导：类型 + 方式 + 说明 + 主操作集中在一张卡里 -->
+      <section class="rounded-2xl bg-surface p-5 ring-1 ring-border-subtle md:p-6">
+        <div class="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
+          <div class="min-w-0 space-y-4">
+            <div class="flex flex-col gap-4 md:flex-row md:flex-wrap md:gap-x-8">
+              <div class="w-full md:w-auto">
+                <p class="mb-1.5 text-[11px] font-semibold text-ink-muted">创作什么</p>
+                <div class="inline-flex w-full rounded-xl bg-surface-sunken p-1 ring-1 ring-border-subtle md:w-auto">
+                  <button
+                    v-for="kind in kindTabs"
+                    :key="kind.key"
+                    class="rounded-lg px-4 py-1.5 text-sm font-semibold transition-all"
+                    :class="activeKind === kind.key
+                      ? 'bg-brand-gradient text-white shadow-glow'
+                      : 'text-ink-secondary hover:text-ink-primary'"
+                    @click="activeKind = kind.key"
+                  >
+                    {{ kind.label }}
+                  </button>
                 </div>
               </div>
-              <p class="text-sm leading-relaxed text-ink-secondary">{{ activePlan.description }}</p>
+              <div class="w-full md:w-auto">
+                <p class="mb-1.5 text-[11px] font-semibold text-ink-muted">怎么开始</p>
+                <div class="inline-flex w-full rounded-xl bg-surface-sunken p-1 ring-1 ring-border-subtle md:w-auto">
+                  <button
+                    v-for="mode in modeCards"
+                    :key="mode.key"
+                    class="rounded-lg px-4 py-1.5 text-sm font-semibold transition-all"
+                    :class="activeMode === mode.key
+                      ? 'bg-brand-gradient text-white shadow-glow'
+                      : 'text-ink-secondary hover:text-ink-primary'"
+                    :title="mode.description"
+                    @click="activeMode = mode.key"
+                  >
+                    {{ mode.title }}
+                  </button>
+                </div>
+              </div>
             </div>
-            <AppButton class="w-full shrink-0 md:w-auto" size="lg" variant="gradient" :loading="starting" @click="createTarget">
-              {{ activePlan.actionLabel }}
-            </AppButton>
+            <p class="text-sm leading-relaxed text-ink-secondary">{{ activePlan.description }}</p>
           </div>
-        </section>
+          <AppButton class="w-full shrink-0 md:w-auto" size="lg" variant="gradient" :loading="starting" @click="createTarget">
+            {{ activePlan.actionLabel }}
+          </AppButton>
+        </div>
+      </section>
 
-        <!-- 外部互动剧本一键自动搬运入口 -->
-        <section class="space-y-3 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-5">
-          <div class="space-y-1">
-            <p class="text-sm font-semibold text-ink-primary">输入风月卡片链接，一键自动搬运</p>
-            <p class="text-xs leading-relaxed text-ink-secondary">
-              粘贴卡片或榜单链接，由平台大模型自动完成拆解、生成世界书与 MOD 并直接入库。
-            </p>
-          </div>
-          <form class="flex flex-col gap-2.5 sm:flex-row" @submit.prevent="jumpToOneClickImport">
-            <AppInput
-              v-model="quickImportUrl"
-              class="min-w-0 flex-1"
-              placeholder="粘贴 https://aifuck.cc/zh/explore/apps/... 链接"
+      <!-- 外部互动剧本一键自动搬运入口 -->
+      <section class="space-y-3 rounded-2xl border border-brand-500/25 bg-brand-500/[0.06] p-5">
+        <div class="space-y-1">
+          <p class="text-sm font-semibold text-ink-primary">输入风月卡片链接，一键自动搬运</p>
+          <p class="text-xs leading-relaxed text-ink-secondary">
+            粘贴卡片或榜单链接，由平台大模型自动完成拆解、生成世界书与 MOD 并直接入库。
+          </p>
+        </div>
+        <form class="flex flex-col gap-2.5 sm:flex-row" @submit.prevent="jumpToOneClickImport">
+          <AppInput
+            v-model="quickImportUrl"
+            class="min-w-0 flex-1"
+            placeholder="粘贴 https://aifuck.cc/zh/explore/apps/... 链接"
+          />
+          <AppButton type="submit" class="shrink-0" variant="gradient">
+            {{ quickImportUrl.trim() ? '一键自动搬运' : '进入一键搬运页 →' }}
+          </AppButton>
+        </form>
+      </section>
+
+      <section class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+            <span class="h-1.5 w-1.5 rounded-full bg-brand-gradient" />
+            已有{{ activeKind === 'story' ? '故事开局' : '角色卡' }}
+            <span class="text-xs font-normal text-ink-muted">
+              {{ activeKind === 'story' ? filteredStories.length : filteredCharacters.length }}
+            </span>
+          </h3>
+          <div
+            v-if="(activeKind === 'story' ? sortedStories.length : sortedCharacters.length) > 0"
+            class="w-full sm:w-72"
+          >
+            <SearchInput
+              v-model="searchQuery"
+              :placeholder="activeKind === 'story' ? '搜索已有故事开局…' : '搜索已有角色卡…'"
             />
-            <AppButton type="submit" class="shrink-0" variant="gradient">
-              {{ quickImportUrl.trim() ? '一键自动搬运' : '进入一键搬运页 →' }}
-            </AppButton>
-          </form>
-        </section>
-
-        <section class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h3 class="flex items-center gap-2 text-sm font-semibold text-ink-primary">
-              <span class="h-1.5 w-1.5 rounded-full bg-brand-gradient" />
-              已有{{ activeKind === 'story' ? '故事开局' : '角色卡' }}
-              <span class="text-xs font-normal text-ink-muted">
-                {{ activeKind === 'story' ? sortedStories.length : sortedCharacters.length }}
-              </span>
-            </h3>
           </div>
+        </div>
 
-          <div v-if="activeKind === 'story'">
-            <div v-if="!sortedStories.length" class="rounded-2xl bg-surface p-10 text-center ring-1 ring-border-subtle">
-              <p class="text-lg font-semibold text-ink-primary">还没有故事开局</p>
-              <p class="mt-2 text-sm text-ink-muted">先从一个角色和场景开始。</p>
-              <AppButton class="mt-5" size="md" @click="createTarget">开始创建故事</AppButton>
-            </div>
-            <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div v-if="activeKind === 'story'">
+          <div v-if="!sortedStories.length" class="rounded-2xl bg-surface p-10 text-center ring-1 ring-border-subtle">
+            <p class="text-lg font-semibold text-ink-primary">还没有故事开局</p>
+            <p class="mt-2 text-sm text-ink-muted">先从一个角色和场景开始。</p>
+            <AppButton class="mt-5" size="md" @click="createTarget">开始创建故事</AppButton>
+          </div>
+          <div v-else-if="!filteredStories.length" class="rounded-2xl bg-surface p-8 text-center text-sm text-ink-muted ring-1 ring-border-subtle">
+            没有匹配的故事开局
+          </div>
+          <template v-else>
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <button
-                v-for="story in sortedStories"
+                v-for="story in visibleStories"
                 :key="story.id"
-                class="flex h-full flex-col rounded-2xl bg-surface p-5 text-left ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow"
+                style="content-visibility: auto; contain-intrinsic-size: 132px;"
+                class="group flex h-full flex-col rounded-2xl bg-surface p-5 text-left ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow"
                 @click="openStory(story)"
               >
                 <div class="flex flex-1 gap-4">
                   <img
-                    v-if="storyCover(story)"
+                    v-if="storyCover(story) && !brokenThumbs[`story:${story.id}`]"
                     :src="storyCover(story)"
-                    class="h-20 w-14 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
+                    class="h-20 w-14 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle transition"
+                    :class="sharedPrivacyBlur ? 'blur-md hover:blur-none group-hover:blur-none' : ''"
                     loading="lazy"
+                    alt=""
+                    @error="brokenThumbs[`story:${story.id}`] = true"
                   />
                   <div v-else class="flex h-20 w-14 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-lg font-semibold text-brand-300 ring-1 ring-border-subtle">
                     S
@@ -280,26 +339,38 @@ onMounted(async () => {
                 </div>
               </button>
             </div>
-          </div>
-
-          <div v-else>
-            <div v-if="!sortedCharacters.length" class="rounded-2xl bg-surface p-10 text-center ring-1 ring-border-subtle">
-              <p class="text-lg font-semibold text-ink-primary">还没有角色卡</p>
-              <p class="mt-2 text-sm text-ink-muted">先创建一个能聊天的角色。</p>
-              <AppButton class="mt-5" size="md" @click="createTarget">开始创建角色</AppButton>
+            <div v-if="filteredStories.length > visibleCount" class="mt-5 flex justify-center">
+              <AppButton variant="secondary" size="sm" @click="visibleCount += PAGE_BATCH">
+                加载更多（已显示 {{ visibleStories.length }} / {{ filteredStories.length }}）
+              </AppButton>
             </div>
-            <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          </template>
+        </div>
+
+        <div v-else>
+          <div v-if="!sortedCharacters.length" class="rounded-2xl bg-surface p-10 text-center ring-1 ring-border-subtle">
+            <p class="text-lg font-semibold text-ink-primary">还没有角色卡</p>
+            <p class="mt-2 text-sm text-ink-muted">先创建一个能聊天的角色。</p>
+            <AppButton class="mt-5" size="md" @click="createTarget">开始创建角色</AppButton>
+          </div>
+          <div v-else-if="!filteredCharacters.length" class="rounded-2xl bg-surface p-8 text-center text-sm text-ink-muted ring-1 ring-border-subtle">
+            没有匹配的角色卡
+          </div>
+          <template v-else>
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <button
-                v-for="character in sortedCharacters"
+                v-for="character in visibleCharacters"
                 :key="character.avatar"
-                class="flex h-full flex-col rounded-2xl bg-surface p-5 text-left ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow"
+                style="content-visibility: auto; contain-intrinsic-size: 132px;"
+                class="group flex h-full flex-col rounded-2xl bg-surface p-5 text-left ring-1 ring-border-subtle transition-all duration-200 hover:-translate-y-0.5 hover:ring-brand-500/40 hover:shadow-glow"
                 @click="openCharacter(character)"
               >
                 <div class="flex flex-1 gap-4">
                   <img
                     v-if="character.avatar && character.avatar !== 'none' && !brokenThumbs[character.avatar]"
                     :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}${character.content_hash ? `&v=${encodeURIComponent(character.content_hash.slice(0, 16))}` : ''}`"
-                    class="h-20 w-14 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle"
+                    class="h-20 w-14 shrink-0 rounded-lg object-cover ring-1 ring-border-subtle transition"
+                    :class="sharedPrivacyBlur ? 'blur-md hover:blur-none group-hover:blur-none' : ''"
                     loading="lazy"
                     alt=""
                     @error="brokenThumbs[character.avatar] = true"
@@ -317,8 +388,14 @@ onMounted(async () => {
                 </div>
               </button>
             </div>
-          </div>
-        </section>
+            <div v-if="filteredCharacters.length > visibleCount" class="mt-5 flex justify-center">
+              <AppButton variant="secondary" size="sm" @click="visibleCount += PAGE_BATCH">
+                加载更多（已显示 {{ visibleCharacters.length }} / {{ filteredCharacters.length }}）
+              </AppButton>
+            </div>
+          </template>
+        </div>
+      </section>
     </main>
   </div>
 </template>

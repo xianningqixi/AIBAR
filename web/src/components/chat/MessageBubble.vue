@@ -28,9 +28,12 @@ const emit = defineEmits<{
   edit: [index: number, content: string]
   delete: [index: number]
   regenerate: []
+  guidedRewrite: [index: number]
   continue: []
   swipe: [index: number, direction: -1 | 1]
   generateImage: [index: number]
+  branch: [index: number]
+  toggleBookmark: [index: number]
 }>()
 
 const { render } = useMarkdown()
@@ -158,6 +161,13 @@ function openLightbox(idx: number) {
     </div>
 
     <div :class="['flex min-w-0 max-w-[min(calc(100%_-_3rem),44rem)] flex-col', isUser ? 'items-end' : 'items-start']">
+      <div
+        v-if="message.bookmarked"
+        class="mb-1 inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-medium text-warning-strong ring-1 ring-warning/25"
+      >
+        <span>★</span>
+        <span>剧情书签 #{{ index + 1 }}</span>
+      </div>
       <div
         :class="[
           'rounded-2xl px-4 py-2.5 text-[15px] leading-7 shadow-sm',
@@ -320,6 +330,18 @@ function openLightbox(idx: number) {
           </button>
 
           <button
+            v-if="!isUser && message.role === 'assistant'"
+            class="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs transition-all duration-150 hover:bg-ink-primary/[0.06] hover:text-brand-300 disabled:cursor-not-allowed disabled:opacity-40"
+            title="带意见重写（保留原版本并追加新候选）"
+            aria-label="带意见重写"
+            :disabled="actionsLocked"
+            @click="$emit('guidedRewrite', index)"
+          >
+            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+            <span class="hidden sm:inline">带意见重写</span>
+          </button>
+
+          <button
             v-if="isLastAssistant && !isUser"
             class="action-btn"
             title="续写"
@@ -328,6 +350,31 @@ function openLightbox(idx: number) {
             @click="$emit('continue')"
           >
             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7" /></svg>
+          </button>
+
+          <button
+            class="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs transition-all duration-150 hover:bg-ink-primary/[0.06] hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
+            title="从此处分支新会话"
+            aria-label="分支新会话"
+            :disabled="actionsLocked"
+            @click="$emit('branch', index)"
+          >
+            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 3v12m0 0a3 3 0 103 3m-3-3a3 3 0 013-3h6a3 3 0 003-3V6m0 0a3 3 0 10-3-3 3 3 0 003 3z" /></svg>
+            <span class="hidden lg:inline">分支新会话</span>
+          </button>
+
+          <button
+            class="action-btn"
+            :class="message.bookmarked ? 'text-warning' : ''"
+            :title="message.bookmarked ? '取消剧情书签' : '添加剧情书签'"
+            :aria-label="message.bookmarked ? '取消剧情书签' : '添加剧情书签'"
+            :aria-pressed="Boolean(message.bookmarked)"
+            :disabled="actionsLocked"
+            @click="$emit('toggleBookmark', index)"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" :fill="message.bookmarked ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z" />
+            </svg>
           </button>
 
           <button

@@ -159,3 +159,25 @@ it('按当前登录账号隔离本地 SWR 角色摘要缓存，刷新时 0ms 恢
     vi.unstubAllGlobals()
   }
 })
+
+it('悬停预取将完整卡体存入独立有界 LRU，不污染 list 摘要对象且 findCharacter 保持 O(1) 查找', async () => {
+  const store = useCharactersStore()
+  const summaryItem = { name: '角色A', avatar: 'a.png', shallow: true as const, fav: 'false' }
+  store.list = [summaryItem]
+  const refBefore = store.list[0]
+
+  vi.mocked(fetchCharacter).mockResolvedValueOnce({
+    name: '角色A',
+    avatar: 'a.png',
+    fav: 'false',
+    data: { name: '角色A', description: '超长设定'.repeat(500) },
+    json_data: '{"heavy":true}',
+  })
+
+  const full = await store.ensureFullCharacter('a.png')
+  expect(full.json_data).toBe('{"heavy":true}')
+  // list.value[0] 保持原本轻量摘要引用不变，避免悬停触发 2,000 卡重排
+  expect(store.list[0]).toBe(refBefore)
+  expect(store.list[0]?.json_data).toBeUndefined()
+  expect(store.findCharacter('a.png')).toBe(refBefore)
+})

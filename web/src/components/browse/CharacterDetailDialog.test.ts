@@ -85,3 +85,39 @@ it('已有历史对话时优先提供继续上次对话并保留新建对话入�
   await wrapper.findAll('button').find(button => button.text() === '新建对话')!.trigger('click')
   expect(wrapper.emitted('start')).toHaveLength(1)
 })
+
+it('展示历史会话记录面板（超过 6 条支持展开）并支持按行精确恢复存档与左右方向键翻卡', async () => {
+  const native = { ...card, browse_summary: '', data: { name: card.name, first_mes: '欢迎来到雾海。' } }
+  const sessions = Array.from({ length: 8 }, (_, idx) => ({
+    avatar: idx === 2 ? 'fog-copy.png' : 'fog.png',
+    file_name: `session-${idx + 1}.jsonl`,
+    file_id: `session-${idx + 1}`,
+    chat_items: (idx + 1) * 4,
+    mes: `历史消息预览 ${idx + 1}`,
+    last_mes: 1_700_000_000_000 - idx * 60_000,
+  }))
+  const wrapper = render({
+    character: native,
+    analysis: analyzeCharacterRuntime(native),
+    sessions,
+    hasPrev: true,
+    hasNext: true,
+  })
+
+  const panel = wrapper.get('[data-testid="character-session-history"]')
+  expect(panel.text()).toContain('历史会话记录')
+  expect(panel.text()).toContain('展开全部 8 条历史会话')
+
+  const rowContinueBtns = panel.findAll('button').filter(btn => btn.text() === '继续')
+  expect(rowContinueBtns).toHaveLength(6)
+  await rowContinueBtns[2]!.trigger('click')
+  expect(wrapper.emitted('resume')?.[0]?.[0]).toMatchObject({
+    avatar: 'fog-copy.png',
+    file_id: 'session-3',
+  })
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  expect(wrapper.emitted('prev')).toHaveLength(1)
+  expect(wrapper.emitted('next')).toHaveLength(1)
+})

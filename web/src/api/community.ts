@@ -135,10 +135,28 @@ export interface CommunityWorkTag {
   count: number
 }
 
-// 已发布作品最新版本的标签聚合，社区页筛选 chips 数据源
-export function listCommunityWorkTags(type?: '' | CommunityWorkType): Promise<{ tags: CommunityWorkTag[] }> {
-  return apiPost('/api/aibar/works/tags', type ? { type } : {})
+export interface ListCommunityTagsOptions {
+  type?: '' | CommunityWorkType
+  limit?: number
+  search?: string
 }
+
+// 已发布作品最新版本的标签聚合，社区页筛选 chips 数据源
+export function listCommunityWorkTags(
+  typeOrOptions?: '' | CommunityWorkType | ListCommunityTagsOptions,
+  extraOptions?: { limit?: number; search?: string },
+): Promise<{ tags: CommunityWorkTag[] }> {
+  const opts: ListCommunityTagsOptions = typeof typeOrOptions === 'object' && typeOrOptions !== null
+    ? typeOrOptions
+    : { ...(typeOrOptions ? { type: typeOrOptions } : {}), ...(extraOptions || {}) }
+  const body: Record<string, unknown> = {}
+  if (opts.type) body.type = opts.type
+  if (typeof opts.limit === 'number') body.limit = opts.limit
+  if (opts.search) body.search = opts.search
+  return apiPost('/api/aibar/works/tags', body)
+}
+
+export const listCommunityTags = listCommunityWorkTags
 
 export function getCommunityWork(id: string): Promise<CommunityWorkDetail> {
   return apiPost('/api/aibar/works/get', { id })
@@ -159,6 +177,7 @@ export function publishCommunityWork(input: {
 export function publishDiscordCommunityWork(input: {
   sourceId: string
   source: DiscordCommunitySource
+  cleanupStagedSource?: boolean
 }): Promise<DiscordCommunityPublishResult> {
   return apiPost('/api/aibar/works/publish-discord', input)
 }

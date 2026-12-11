@@ -24,6 +24,7 @@ import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppFormField from '@/components/ui/AppFormField.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
 import AppSpinner from '@/components/ui/AppSpinner.vue'
+import CharacterPicker from '@/components/ui/CharacterPicker.vue'
 import ModPicker from '@/components/mods/ModPicker.vue'
 import ImageGenerateBox from '@/components/image/ImageGenerateBox.vue'
 import { useSessionStore } from '@/stores/session'
@@ -391,12 +392,12 @@ function inheritCharacterCover() {
         <template #summary>选择这张故事卡所属的角色（AI 快速起草也会自动读取该角色设定）</template>
         <div class="space-y-3">
           <AppFormField label="选择角色" required>
-            <AppSelect v-model="characterAvatar" :disabled="isEdit && Boolean(selectedCharacter)">
-              <option value="" disabled>请选择…</option>
-              <option v-for="c in chars.characters" :key="c.avatar" :value="c.avatar">
-                {{ c.name }}
-              </option>
-            </AppSelect>
+            <CharacterPicker
+              v-model="characterAvatar"
+              :characters="chars.characters"
+              :disabled="isEdit && Boolean(selectedCharacter)"
+              placeholder="搜索并选择绑定角色…"
+            />
             <p v-if="isEdit && selectedCharacter" class="mt-1 text-[11px] text-ink-muted">编辑模式下已绑定角色默认固定。</p>
             <p v-else-if="isEdit && !selectedCharacter" class="mt-1 text-[11px] text-warning-strong">原绑定角色已不存在，请重新选择一个本地角色以恢复此故事卡。</p>
           </AppFormField>

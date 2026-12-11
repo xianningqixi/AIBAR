@@ -9,7 +9,12 @@ function typeLabel(type: CommunityWork['type']): string {
 </script>
 
 <template>
-  <button type="button" class="resource-card group" :aria-label="`查看作品：${work.title}`">
+  <button
+    type="button"
+    style="content-visibility: auto; contain-intrinsic-size: 320px;"
+    class="resource-card group"
+    :aria-label="`查看作品：${work.title}`"
+  >
     <ResourceCover v-if="!noImage" :src="work.coverUrl" :title="work.title" :kind="work.type" :eager="eager" class="aspect-square w-full sm:aspect-[4/5]">
       <span v-if="work.status === 'hidden'" class="absolute right-3 top-3 rounded-lg bg-surface/95 px-2 py-1 text-xs font-medium text-warning-strong">已下架</span>
     </ResourceCover>

@@ -15,6 +15,7 @@ export const useDiscordCardUploadStore = defineStore('discordCardUpload', () => 
   const workId = ref('')
   const status = ref<'' | 'published' | 'duplicate'>('')
   let stagedAvatar = ''
+  let stagedReused = false
   let sequence = 0
 
   function reset() {
@@ -25,6 +26,7 @@ export const useDiscordCardUploadStore = defineStore('discordCardUpload', () => 
     workId.value = ''
     status.value = ''
     stagedAvatar = ''
+    stagedReused = false
   }
 
   watch(() => [session.user?.handle, session.sessionEpoch], reset, { flush: 'sync' })
@@ -57,8 +59,13 @@ export const useDiscordCardUploadStore = defineStore('discordCardUpload', () => 
         if (!current()) return
         if (imported.error || !imported.file_name) throw new Error('未能解析出有效角色卡')
         stagedAvatar = `${imported.file_name}.png`
+        stagedReused = Boolean(imported.reused || imported.deduped)
       }
-      const result = await publishDiscordCommunityWork({ sourceId: stagedAvatar, source: sourceSnapshot })
+      const result = await publishDiscordCommunityWork({
+        sourceId: stagedAvatar,
+        source: sourceSnapshot,
+        cleanupStagedSource: !stagedReused,
+      })
       if (!current()) return
       if (!['published', 'duplicate'].includes(result.status) || !result.work?.id) {
         throw new Error('服务器未返回公共作品，尚未完成发布')
@@ -67,6 +74,7 @@ export const useDiscordCardUploadStore = defineStore('discordCardUpload', () => 
       status.value = result.status
       file.value = null
       stagedAvatar = ''
+      stagedReused = false
     } catch (e: unknown) {
       if (current()) error.value = `发布失败：${getApiErrorMessage(e)}`
     } finally {

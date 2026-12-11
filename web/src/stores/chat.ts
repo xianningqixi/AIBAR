@@ -12,7 +12,13 @@ import { fetchChat, saveChat } from '@/api/chats'
 import { generateReply, generateReplyStream } from '@/api/generate'
 import { ApiError, getApiErrorMessage } from '@/api/client'
 import { buildChatCompletionPayload, buildGeneratePayload, getCharacterChatName } from '@/lib/buildPayload'
-import { buildReplyDraftPayload, parseReplyDraftOptions, type ReplyDraftOption } from '@/lib/replyDraft'
+import {
+  buildActionSuggestionsPayload,
+  buildReplyDraftPayload,
+  parseActionSuggestions,
+  parseReplyDraftOptions,
+  type ReplyDraftOption,
+} from '@/lib/replyDraft'
 import { getMatchedWorldInfo } from '@/lib/worldInfoMatch'
 import * as chatMeta from '@/lib/chatMetadata'
 import {
@@ -22,10 +28,12 @@ import {
   shouldRefreshMemory,
   trimMemoryTranscript,
 } from '@/lib/chatMemory'
+import { useChatFilesStore } from './chatFiles'
 import { useModelProfilesStore } from './modelProfiles'
 import { useModsStore } from './mods'
 import { usePresetsStore } from './presets'
 import { usePersonasStore } from './personas'
+import { useRecentChatsStore } from './recentChats'
 import { useSessionStore } from './session'
 import { useUiStore } from './ui'
 
@@ -41,6 +49,7 @@ function readAutoMemoryPreference(): boolean {
 }
 
   type GenerationOptions = {
+    contextMessages?: ChatMessage[]
     extraMessages?: ChatMessage[]
     appendToIndex?: number
     insertAtIndex?: number
@@ -57,6 +66,7 @@ export const useChatStore = defineStore('chat', () => {
   let loadRequestId = 0
   let generationRequestId = 0
   let replyDraftRequestId = 0
+  let actionSuggestionRequestId = 0
   // 记忆整理在回复后后台进行：切走聊天时中断请求，避免白扣积分
   let memoryRefreshController: AbortController | null = null
   const messages = ref<ChatMessage[]>([])
@@ -68,6 +78,7 @@ export const useChatStore = defineStore('chat', () => {
   const selectedPresetId = ref('')
   const selectedWorld = ref('')
   const selectedModIds = ref<string[]>([])
+  const sessionGuide = ref('')
   const loading = ref(false)
   const ready = ref(false)
   const error = ref('')
@@ -75,6 +86,8 @@ export const useChatStore = defineStore('chat', () => {
   const replyDraftLoading = ref(false)
   const replyDraftOptions = ref<ReplyDraftOption[]>([])
   const replyDraftError = ref('')
+  const actionSuggestions = ref<string[]>([])
+  const actionSuggestionsLoading = ref(false)
   const autoMemoryEnabled = ref(readAutoMemoryPreference())
   const insufficientPointsAlert = ref<{ message: string; available?: number; required?: number } | null>(null)
 
@@ -119,6 +132,7 @@ export const useChatStore = defineStore('chat', () => {
     chatEpoch += 1
     generationRequestId += 1
     replyDraftRequestId += 1
+    actionSuggestionRequestId += 1
     memoryRefreshController?.abort()
     memoryRefreshController = null
     streaming.value.controller?.abort()
@@ -131,6 +145,7 @@ export const useChatStore = defineStore('chat', () => {
     selectedPresetId.value = ''
     selectedWorld.value = ''
     selectedModIds.value = []
+    sessionGuide.value = ''
     loading.value = false
     ready.value = false
     streaming.value = { active: false, controller: null, partial: { content: '' } }
@@ -138,6 +153,8 @@ export const useChatStore = defineStore('chat', () => {
     replyDraftLoading.value = false
     replyDraftOptions.value = []
     replyDraftError.value = ''
+    actionSuggestions.value = []
+    actionSuggestionsLoading.value = false
     error.value = ''
   }
 
@@ -192,6 +209,7 @@ export const useChatStore = defineStore('chat', () => {
     selectedPresetId.value = getMetadataPresetId() || presets.activePresetId
     selectedWorld.value = getMetadataWorld() || resolveCharacterWorld(char)
     selectedModIds.value = getMetadataModIds()
+    sessionGuide.value = chatMeta.getMetadataGuide(metadata.value)
     if (profiles.loaded || !savedProfileId) {
       writeMetadataProfileId(selectedProfileId.value)
     }
@@ -391,6 +409,13 @@ export const useChatStore = defineStore('chat', () => {
     await persistSafe()
   }
 
+  async function setSessionGuide(guide: string) {
+    const normalized = String(guide || '').slice(0, 2000)
+    sessionGuide.value = normalized
+    mergeMetadataAibar({ guide: normalized.trim() ? normalized : undefined })
+    await persistSafe()
+  }
+
   // 返回是否已接受这条消息：false 表示消息没有进入会话，调用方应保留用户草稿。
   async function sendMessage(text: string): Promise<boolean> {
     if (!text.trim() || !character.value) return false
@@ -404,6 +429,7 @@ export const useChatStore = defineStore('chat', () => {
       return false
     }
     clearReplyDrafts()
+    clearActionSuggestions()
     const epoch = accountEpoch
     const activeChatEpoch = chatEpoch
 
@@ -413,9 +439,7 @@ export const useChatStore = defineStore('chat', () => {
       date: new Date().toISOString(),
     })
 
-    // 保存与生成并行：长对话的全量历史上传不该叠加在首字延迟上。
-    // persistSafe 自带脏标记合并与失败 toast，生成结束后的保存会自然收敛。
-    void persistSafe()
+    // 不在流式开始前并发上传全量历史 JSONL，统一在生成完成（或中断）的 finally 中落盘一次。
     if (epoch !== accountEpoch || activeChatEpoch !== chatEpoch) return true
     await runGeneration({ updateMemory: true, purpose: 'chat' })
     return true
@@ -502,6 +526,55 @@ export const useChatStore = defineStore('chat', () => {
     replyDraftError.value = ''
   }
 
+  function clearActionSuggestions() {
+    actionSuggestionRequestId += 1
+    actionSuggestionsLoading.value = false
+    actionSuggestions.value = []
+  }
+
+  async function suggestNextActions() {
+    if (!character.value || streaming.value.active || actionSuggestionsLoading.value) return
+    if (!selectedProfile.value.id) {
+      useUiStore().addToast('当前没有可用模型，请联系管理员', 'warning')
+      return
+    }
+    actionSuggestionsLoading.value = true
+    const requestId = ++actionSuggestionRequestId
+    const epoch = accountEpoch
+    const activeChatEpoch = chatEpoch
+    const isCurrent = () => (
+      requestId === actionSuggestionRequestId
+      && epoch === accountEpoch
+      && activeChatEpoch === chatEpoch
+    )
+    try {
+      const effectiveCharacter = getEffectiveCharacter() || character.value
+      const persona = getGenerationPersona()
+      const payload = buildActionSuggestionsPayload(
+        selectedProfile.value,
+        effectiveCharacter,
+        messages.value,
+        {
+          userName: persona.name,
+          personaDescription: persona.description,
+          sessionGuide: sessionGuide.value,
+        },
+      )
+      const reply = await generateReply(payload)
+      if (!isCurrent()) return
+      const suggestions = parseActionSuggestions(reply)
+      if (!suggestions.length) {
+        throw new Error('模型未返回可用的行动灵感')
+      }
+      actionSuggestions.value = suggestions
+    } catch (e: unknown) {
+      if (!isCurrent()) return
+      useUiStore().addToast(`行动灵感生成失败：${getApiErrorMessage(e)}`, 'error')
+    } finally {
+      if (isCurrent()) actionSuggestionsLoading.value = false
+    }
+  }
+
   async function draftUserReplies(userNote = '') {
     if (!character.value) return
     if (streaming.value.active || replyDraftLoading.value) return
@@ -582,9 +655,10 @@ export const useChatStore = defineStore('chat', () => {
     let reasoningContent = ''
 
     try {
+      const baseMessages = options.contextMessages ?? messages.value
       const sourceMessages = options.extraMessages?.length
-        ? [...messages.value, ...options.extraMessages]
-        : messages.value
+        ? [...baseMessages, ...options.extraMessages]
+        : baseMessages
 
       const modsStore = useModsStore()
       if (!modsStore.loaded) await modsStore.load()
@@ -622,6 +696,7 @@ export const useChatStore = defineStore('chat', () => {
         persona.name,
         persona.description,
         memorySummaryForPrompt,
+        sessionGuide.value,
       )
       payload.aibar_purpose = options.purpose || 'chat'
       insufficientPointsAlert.value = null
@@ -761,6 +836,9 @@ export const useChatStore = defineStore('chat', () => {
     if (Object.keys(swipeReasonings).length) {
       message.swipe_reasonings = swipeReasonings
     }
+    if (options.restoreSnapshot?.bookmarked) {
+      message.bookmarked = true
+    }
     if (options.restoreSnapshot?.images?.length) {
       message.images = [...options.restoreSnapshot.images]
     }
@@ -831,6 +909,56 @@ export const useChatStore = defineStore('chat', () => {
       swipes: oldSwipes,
       swipeReasonings,
       insertAtIndex: idx,
+      restoreSnapshot,
+      purpose: 'regenerate',
+    })
+  }
+
+  async function regenerateWithGuidance(index: number, guidance: string) {
+    const trimmed = String(guidance || '').trim()
+    if (!trimmed) {
+      if (index === messages.value.length - 1) await regenerateLast()
+      return
+    }
+    if (streaming.value.active || !character.value || !ready.value) return
+    if (index < 0 || index >= messages.value.length) return
+    const target = messages.value[index]
+    if (!target || target.role !== 'assistant') return
+
+    const oldMsg = normalizeSwipeMessage(target)
+    const oldContent = oldMsg.content
+    const oldSwipes = oldMsg.swipes?.length ? [...oldMsg.swipes] : [oldContent]
+    if (!oldSwipes.includes(oldContent)) {
+      oldSwipes.push(oldContent)
+    }
+    const currentSwipeIdx = typeof oldMsg.swipe_id === 'number'
+      ? oldMsg.swipe_id
+      : Math.max(0, oldSwipes.indexOf(oldContent))
+    const swipeReasonings: Record<number, string> = { ...(oldMsg.swipe_reasonings || {}) }
+    if (oldMsg.reasoning && !swipeReasonings[currentSwipeIdx]) {
+      swipeReasonings[currentSwipeIdx] = oldMsg.reasoning
+    }
+    const restoreSnapshot: ChatMessage = {
+      ...oldMsg,
+      swipes: [...oldSwipes],
+      swipe_id: currentSwipeIdx,
+      ...(Object.keys(swipeReasonings).length ? { swipe_reasonings: swipeReasonings } : {}),
+    }
+
+    const historyBefore = messages.value.slice(0, index)
+    messages.value.splice(index, 1)
+    await runGeneration({
+      contextMessages: historyBefore,
+      extraMessages: [
+        {
+          role: 'user',
+          content: `[本轮重写指导意见：${trimmed}]\n请严格参考上述指导意见重写角色在本轮的回复（原回复供对照：${oldContent.slice(0, 600)}）。直接输出重写后的角色回复正文，不要解释修改过程。`,
+          date: new Date().toISOString(),
+        },
+      ],
+      swipes: oldSwipes,
+      swipeReasonings,
+      insertAtIndex: index,
       restoreSnapshot,
       purpose: 'regenerate',
     })
@@ -912,6 +1040,101 @@ export const useChatStore = defineStore('chat', () => {
     await persistSafe()
   }
 
+  async function toggleBookmark(index: number) {
+    if (blockedByStreaming()) return
+    if (index < 0 || index >= messages.value.length) return
+    const msg = messages.value[index]
+    const nextBookmarked = !msg.bookmarked
+    messages.value[index] = {
+      ...msg,
+      bookmarked: nextBookmarked ? true : undefined,
+    }
+    await persistSafe()
+  }
+
+  function cloneMessageForBranch(m: ChatMessage): ChatMessage {
+    return {
+      ...m,
+      ...(m.swipes ? { swipes: [...m.swipes] } : {}),
+      ...(m.swipe_reasonings ? { swipe_reasonings: { ...m.swipe_reasonings } } : {}),
+      ...(m.images ? { images: m.images.map((img) => ({ ...img })) } : {}),
+      ...(m.serverData ? { serverData: JSON.parse(JSON.stringify(m.serverData)) as Record<string, unknown> } : {}),
+    }
+  }
+
+  function formatBranchTimestamp(now = new Date()): string {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  }
+
+  async function branchFromMessage(index: number): Promise<string | null> {
+    if (blockedByStreaming()) return null
+    const currentCharacter = character.value
+    if (!currentCharacter || !ready.value) return null
+    if (index < 0 || index >= messages.value.length) return null
+
+    const clonedMessages = messages.value.slice(0, index + 1).map(cloneMessageForBranch)
+    const safeBase = (currentCharacter.name || 'Chat')
+      .replace(/[\\/:*?"<>|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64) || 'Chat'
+    const baseBranchName = `${safeBase} - 分支 ${formatBranchTimestamp()}`
+    const chatFiles = useChatFilesStore()
+    const existingIds = new Set(
+      chatFiles.entries.map((e) => (e.file_id || e.file_name.replace(/\.jsonl$/i, ''))),
+    )
+    let branchFile = baseBranchName
+    let suffix = 2
+    while (existingIds.has(branchFile) || branchFile === currentChatFile.value) {
+      branchFile = `${baseBranchName}-${suffix}`
+      suffix += 1
+    }
+
+    const metadataCopy = JSON.parse(JSON.stringify(metadata.value || {})) as Record<string, unknown>
+    const currentMemory = chatMeta.getMemoryState(metadataCopy)
+    const nextAibarUpdates: Record<string, unknown> = {
+      branchedFrom: currentChatFile.value || undefined,
+      branchTurn: index + 1,
+      createdAt: new Date().toISOString(),
+    }
+    if (currentMemory.messageCount > clonedMessages.length) {
+      nextAibarUpdates.memory = { summary: '', updatedAt: '', messageCount: 0 }
+    }
+    const finalMetadata = chatMeta.mergeMetadataAibar(metadataCopy, nextAibarUpdates)
+
+    await saveChat(
+      currentCharacter.name,
+      branchFile,
+      currentCharacter.avatar,
+      clonedMessages,
+      finalMetadata,
+      serverHeader.value,
+    )
+
+    clearReplyDrafts()
+    clearActionSuggestions()
+    messages.value = clonedMessages
+    metadata.value = finalMetadata
+    currentChatFile.value = branchFile
+
+    const lastMsg = clonedMessages[clonedMessages.length - 1]
+    chatFiles.entries = [
+      {
+        file_name: `${branchFile}.jsonl`,
+        file_id: branchFile,
+        avatar: currentCharacter.avatar,
+        character_name: currentCharacter.name,
+        chat_items: clonedMessages.length,
+        mes: lastMsg?.content || '',
+        last_mes: Date.now(),
+      },
+      ...chatFiles.entries.filter((e) => e.file_id !== branchFile && e.file_name !== `${branchFile}.jsonl`),
+    ]
+    useRecentChatsStore().reset()
+    return branchFile
+  }
+
   async function continueLastReply() {
     if (streaming.value.active) return
     const lastIndex = messages.value.length - 1
@@ -961,6 +1184,7 @@ export const useChatStore = defineStore('chat', () => {
     selectedPreset,
     selectedWorld,
     selectedModIds,
+    sessionGuide,
     chatPersona,
     generationPersona,
     loading,
@@ -975,19 +1199,25 @@ export const useChatStore = defineStore('chat', () => {
     replyDraftLoading,
     replyDraftOptions,
     replyDraftError,
+    actionSuggestions,
+    actionSuggestionsLoading,
     streaming,
     isStreaming,
     streamingContent,
     streamingReasoning,
+    getEffectiveCharacter,
     loadChat,
     sendMessage,
     stopGeneration,
     clearCurrentChat,
     regenerateLast,
+    regenerateWithGuidance,
     persistSafe,
     editMessage,
     deleteMessage,
     attachImageToMessage,
+    toggleBookmark,
+    branchFromMessage,
     continueLastReply,
     applySwipe,
     clearMemorySummary,
@@ -997,10 +1227,13 @@ export const useChatStore = defineStore('chat', () => {
     dismissInsufficientPointsAlert,
     draftUserReplies,
     clearReplyDrafts,
+    suggestNextActions,
+    clearActionSuggestions,
     setSelectedProfileId,
     setSelectedPresetId,
     setSelectedWorld,
     setSelectedModIds,
+    setSessionGuide,
     setChatPersona,
     clearChatPersona,
     reset,

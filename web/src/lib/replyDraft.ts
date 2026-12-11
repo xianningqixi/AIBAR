@@ -116,3 +116,103 @@ export function parseReplyDraftOptions(text: string): ReplyDraftOption[] {
       message: option.message,
     }))
 }
+
+export function buildActionSuggestionsPayload(
+  profile: ModelProfile,
+  character: Character,
+  messages: ChatMessage[],
+  options: {
+    userName: string
+    personaDescription?: string
+    sessionGuide?: string
+  },
+): Record<string, unknown> {
+  const recentTurns = messages.slice(-8)
+  const transcript = formatTranscript(recentTurns, options.userName, character.name || '角色')
+  const systemPrompt = [
+    '你是角色扮演下一步行动灵感助手。请根据最近 4 轮对话，站在玩家视角给出 3 条简短、差异鲜明的下一步行动或台词建议。',
+    '只返回一个 JSON 字符串数组，格式如：["动作或台词1", "动作或台词2", "动作或台词3"]。',
+    '每条建议控制在 12 到 45 个字，可直接作为玩家下一句输入发送，不要包含序号或任何额外解释。',
+  ].join('\n')
+  const userPrompt = [
+    `角色：${character.name || '角色'}`,
+    character.scenario || character.data?.scenario ? `场景：${(character.scenario || character.data?.scenario || '').slice(0, 400)}` : '',
+    options.personaDescription ? `玩家身份：${options.personaDescription.slice(0, 240)}` : '',
+    options.sessionGuide ? `本局剧情指引：${options.sessionGuide.slice(0, 300)}` : '',
+    `最近对话：\n${transcript || (character.data?.first_mes || '故事刚开始')}`,
+  ].filter(Boolean).join('\n\n')
+
+  const payload = buildChatCompletionPayload(
+    {
+      ...profile,
+      temperature: 0.85,
+      maxTokens: 500,
+    },
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    character,
+    options.userName,
+  )
+  payload.aibar_purpose = 'reply_draft'
+  return payload
+}
+
+export function parseActionSuggestions(text: string): string[] {
+  const raw = String(text || '').trim()
+  if (!raw) return []
+
+  const stripped = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim()
+
+  const arrStart = stripped.indexOf('[')
+  const arrEnd = stripped.lastIndexOf(']')
+  if (arrStart !== -1 && arrEnd > arrStart) {
+    try {
+      const parsed = JSON.parse(stripped.slice(arrStart, arrEnd + 1)) as unknown
+      if (Array.isArray(parsed)) {
+        const items = parsed
+          .map((item) => {
+            if (typeof item === 'string') return item.trim()
+            if (item && typeof item === 'object') {
+              const rec = item as Record<string, unknown>
+              return asString(rec.message || rec.text || rec.action || rec.title)
+            }
+            return ''
+          })
+          .filter(Boolean)
+          .slice(0, 3)
+        if (items.length) return items
+      }
+    } catch {
+      // Fallback to object or line splitting below
+    }
+  }
+
+  try {
+    const obj = parseJsonObject<Record<string, unknown>>(stripped)
+    const list = Array.isArray(obj.suggestions)
+      ? obj.suggestions
+      : Array.isArray(obj.actions)
+        ? obj.actions
+        : Array.isArray(obj.options)
+          ? obj.options
+          : []
+    const items = list
+      .map((item) => typeof item === 'string' ? item.trim() : asString((item as Record<string, unknown>)?.message || (item as Record<string, unknown>)?.text))
+      .filter(Boolean)
+      .slice(0, 3)
+    if (items.length) return items
+  } catch {
+    // Fallback to line splitting
+  }
+
+  return stripped
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.、)])\s*/, '').replace(/^["「]|["」]$/g, '').trim())
+    .filter((line) => line.length >= 2 && !line.startsWith('[') && !line.startsWith('{') && !line.startsWith(']'))
+    .slice(0, 3)
+}

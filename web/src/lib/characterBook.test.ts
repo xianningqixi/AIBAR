@@ -58,4 +58,25 @@ describe('analyzeCharacterBook', () => {
       'depth-injection',
     ]))
   })
+
+  it('does not flag depth-injection when depth is null or non-4 on before_char / after_char entries', () => {
+    const result = analyzeCharacterBook(characterWithEntries([
+      {
+        keys: ['港湾'],
+        content: '港湾背景设定',
+        position: 'before_char',
+        extensions: { position: 0, depth: null },
+      },
+      {
+        keys: ['集市'],
+        content: '集市背景设定',
+        position: 'after_char',
+        extensions: { position: 1, depth: 0 },
+      },
+    ]))
+
+    expect(result.requiresCompatibility).toBe(false)
+    expect(result.reasons).toEqual([])
+    expect(result.entryCount).toBe(2)
+  })
 })

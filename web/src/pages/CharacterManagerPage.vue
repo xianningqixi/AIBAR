@@ -8,6 +8,7 @@ import { useStoriesStore } from '@/stores/stories'
 import { useUiStore } from '@/stores/ui'
 import {
   createCharacter,
+  deduplicateCharacters,
   deleteCharacter,
   editCharacterAvatar,
   exportCharacter,
@@ -17,6 +18,7 @@ import {
 import type { Character } from '@/api/types'
 import { getApiErrorMessage } from '@/api/client'
 import { parseTags } from '@/lib/format'
+import { zhCollator } from '@/lib/browseCharacters'
 import { CARD_FILE_ACCEPT, isCardFile } from '@/lib/cardFiles'
 import { mapLimit } from '@/lib/mapLimit'
 import { confirmDialog, promptDialog } from '@/composables/useDialog'
@@ -25,10 +27,15 @@ import LibrarySubNav from '@/components/layout/LibrarySubNav.vue'
 import StCompatibilityDialog from '@/components/chat/StCompatibilityDialog.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppCheckbox from '@/components/ui/AppCheckbox.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import AppPageHeader from '@/components/ui/AppPageHeader.vue'
 import AppEmpty from '@/components/ui/AppEmpty.vue'
 import AppSpinner from '@/components/ui/AppSpinner.vue'
 import SearchInput from '@/components/ui/SearchInput.vue'
+
+type ManagerFilter = 'all' | 'favorites' | 'duplicates' | 'noChat'
+type ManagerSort = 'imported' | 'recentChat' | 'name' | 'size'
 
 const router = useRouter()
 const route = useRoute()
@@ -37,25 +44,60 @@ chars.hydrateFromCache()
 const ui = useUiStore()
 
 const filter = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const debouncedFilter = ref(filter.value)
+let filterDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+const activeFilter = ref<ManagerFilter>('all')
+const sortBy = ref<ManagerSort>('imported')
 const PAGE_BATCH = 60
 const visibleLimit = ref(PAGE_BATCH)
 const brokenAvatars = ref<Record<string, boolean>>({})
+const selectedAvatars = ref<string[]>([])
+const batchDeleting = ref(false)
+const deduplicating = ref(false)
 const compatGate = useStCompatibilityGate()
 
-watch(filter, () => {
+watch(filter, (next) => {
+  visibleLimit.value = PAGE_BATCH
+  if (filterDebounceTimer) clearTimeout(filterDebounceTimer)
+  if (!next.trim()) {
+    debouncedFilter.value = ''
+    return
+  }
+  filterDebounceTimer = setTimeout(() => {
+    debouncedFilter.value = next
+  }, 150)
+})
+
+watch([activeFilter, sortBy], () => {
   visibleLimit.value = PAGE_BATCH
 })
+
+function toMs(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  return 0
+}
+
+function formatBytes(bytes?: number): string {
+  const n = Number(bytes || 0)
+  if (n <= 0) return '0 B'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`
+}
 
 function formatChatFootprint(bytes?: number): string {
   const n = Number(bytes || 0)
   if (n <= 0) return '尚无对话'
-  if (n < 1024) return `已对话 · ${n} B`
-  if (n < 1024 * 1024) return `已对话 · ${(n / 1024).toFixed(1)} KB`
-  return `已对话 · ${(n / (1024 * 1024)).toFixed(1)} MB`
+  return `已对话 · ${formatBytes(n)}`
 }
 
 function cleanCardPreview(c: Character): string {
-  const raw = c.browse_summary || c.creator_notes || c.scenario || c.description || c.data?.description || ''
+  const raw = c.browse_summary || c.creator_notes || c.data?.creator_notes || c.scenario || c.data?.scenario || c.description || c.data?.description || ''
   const stripped = String(raw).replace(/<START>[\s\S]*$/i, '').replace(/\s+/g, ' ').trim()
   return stripped || '暂无角色简介'
 }
@@ -77,31 +119,214 @@ function onMenuKeydown(e: KeyboardEvent) {
 }
 
 const favoriteCount = computed(() => chars.characters.filter((c) => c.fav === 'true').length)
+const noChatCount = computed(() => chars.characters.filter((c) => Number(c.chat_size || 0) <= 0).length)
+
+const duplicateInfo = computed(() => {
+  const groups = new Map<string, Character[]>()
+  for (const c of chars.characters) {
+    if (!c.content_hash) continue
+    const list = groups.get(c.content_hash) || []
+    list.push(c)
+    groups.set(c.content_hash, list)
+  }
+  const duplicateAvatars = new Set<string>()
+  const redundantAvatars = new Set<string>()
+  let duplicateGroupCount = 0
+  let redundantCount = 0
+
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    duplicateGroupCount += 1
+    redundantCount += group.length - 1
+    const ordered = [...group].sort((a, b) => (
+      Number(b.fav === 'true') - Number(a.fav === 'true')
+      || toMs(b.date_last_chat) - toMs(a.date_last_chat)
+      || Number(b.chat_size || 0) - Number(a.chat_size || 0)
+      || zhCollator.compare(a.avatar, b.avatar)
+    ))
+    ordered.forEach((card, idx) => {
+      duplicateAvatars.add(card.avatar)
+      if (idx > 0) redundantAvatars.add(card.avatar)
+    })
+  }
+
+  return {
+    duplicateGroupCount,
+    redundantCount,
+    duplicateAvatars,
+    redundantAvatars,
+  }
+})
 
 const filtered = computed(() => {
-  const q = filter.value.trim().toLowerCase()
-  if (!q) return chars.characters
-  return chars.characters.filter((c) => {
-    const tags = c.tags?.length ? c.tags : c.data?.tags || []
-    return (
-      c.name.toLowerCase().includes(q) ||
-      (c.description || c.data?.description || '').toLowerCase().includes(q) ||
-      tags.some((t) => t.toLowerCase().includes(q))
-    )
-  })
+  let list = chars.characters
+
+  if (activeFilter.value === 'favorites') {
+    list = list.filter((c) => c.fav === 'true')
+  } else if (activeFilter.value === 'duplicates') {
+    list = list.filter((c) => duplicateInfo.value.duplicateAvatars.has(c.avatar))
+  } else if (activeFilter.value === 'noChat') {
+    list = list.filter((c) => Number(c.chat_size || 0) <= 0)
+  }
+
+  const q = debouncedFilter.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter((c) => {
+      const tags = c.tags?.length ? c.tags : c.data?.tags || []
+      const fields = [
+        c.name,
+        c.avatar,
+        c.browse_summary,
+        c.creator_notes,
+        c.data?.creator_notes,
+        c.scenario,
+        c.data?.scenario,
+        c.description,
+        c.data?.description,
+        c.data?.creator,
+      ]
+      return (
+        fields.some((f) => (f || '').toLowerCase().includes(q))
+        || tags.some((t) => String(t).toLowerCase().includes(q))
+      )
+    })
+  }
+
+  const sorted = [...list]
+  if (sortBy.value === 'name') {
+    sorted.sort((a, b) => zhCollator.compare(a.name, b.name))
+  } else if (sortBy.value === 'recentChat') {
+    sorted.sort((a, b) => toMs(b.date_last_chat) - toMs(a.date_last_chat) || zhCollator.compare(a.name, b.name))
+  } else if (sortBy.value === 'size') {
+    sorted.sort((a, b) => (
+      (Number(b.data_size || 0) + Number(b.chat_size || 0))
+      - (Number(a.data_size || 0) + Number(a.chat_size || 0))
+      || zhCollator.compare(a.name, b.name)
+    ))
+  } else {
+    sorted.sort((a, b) => (
+      toMs(b.date_added || b.create_date) - toMs(a.date_added || a.create_date)
+      || zhCollator.compare(a.name, b.name)
+    ))
+  }
+
+  return sorted
 })
 
 const visibleCharacters = computed(() => filtered.value.slice(0, visibleLimit.value))
+
+const selectedSet = computed(() => new Set(selectedAvatars.value))
+const allVisibleSelected = computed(() => (
+  visibleCharacters.value.length > 0
+  && visibleCharacters.value.every((c) => selectedSet.value.has(c.avatar))
+))
+
+function toggleSelectAvatar(avatar: string, checked: boolean) {
+  if (checked) {
+    if (!selectedSet.value.has(avatar)) {
+      selectedAvatars.value = [...selectedAvatars.value, avatar]
+    }
+  } else {
+    selectedAvatars.value = selectedAvatars.value.filter((item) => item !== avatar)
+  }
+}
+
+function toggleSelectAllVisible() {
+  if (allVisibleSelected.value) {
+    const visibleIds = new Set(visibleCharacters.value.map((c) => c.avatar))
+    selectedAvatars.value = selectedAvatars.value.filter((av) => !visibleIds.has(av))
+  } else {
+    const merged = new Set(selectedAvatars.value)
+    for (const c of visibleCharacters.value) merged.add(c.avatar)
+    selectedAvatars.value = [...merged]
+  }
+}
+
+async function batchDeleteSelected() {
+  const targets = [...selectedAvatars.value]
+  if (!targets.length || batchDeleting.value) return
+  const ok = await confirmDialog({
+    title: '批量删除角色',
+    message: `确定永久删除选中的 ${targets.length} 张角色卡及其关联对话存档吗？此操作无法撤销。`,
+    danger: true,
+    confirmText: `删除 ${targets.length} 张角色卡`,
+  })
+  if (!ok) return
+
+  batchDeleting.value = true
+  try {
+    const results = await mapLimit(targets, 4, (av) => deleteCharacter(av))
+    const succeeded: string[] = []
+    let failedCount = 0
+    results.forEach((res, idx) => {
+      if (res.ok) succeeded.push(targets[idx])
+      else failedCount += 1
+    })
+
+    if (succeeded.length) {
+      chars.removeCharactersLocally(succeeded)
+      const removedSet = new Set(succeeded)
+      selectedAvatars.value = selectedAvatars.value.filter((av) => !removedSet.has(av))
+      useRecentChatsStore().reset()
+      useChatFilesStore().reset()
+      useStoriesStore().invalidate()
+      ui.addToast(`已删除 ${succeeded.length} 张角色卡`, 'success')
+    }
+    if (failedCount > 0) {
+      ui.addToast(`有 ${failedCount} 张角色卡删除失败，请重试`, 'warning')
+    }
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
+async function handleMergeDuplicates() {
+  if (deduplicating.value) return
+  deduplicating.value = true
+  try {
+    const preview = await deduplicateCharacters(true)
+    if (!preview.redundantFiles) {
+      ui.addToast('未检测到需要合并的重复角色卡', 'info')
+      return
+    }
+    const mb = (preview.reclaimedBytes / (1024 * 1024)).toFixed(2)
+    const confirmed = await confirmDialog({
+      title: '合并重复角色卡副本',
+      message: `检测到 ${preview.duplicateGroups} 组共 ${preview.redundantFiles} 份重复角色卡（可释放 ${mb} MB），所有历史对话存档将无损合并到主卡，是否立即合并？`,
+      confirmText: '立即无损合并',
+    })
+    if (!confirmed) return
+
+    const result = await deduplicateCharacters(false)
+    selectedAvatars.value = []
+    if (activeFilter.value === 'duplicates') activeFilter.value = 'all'
+    useRecentChatsStore().reset()
+    useChatFilesStore().reset()
+    useStoriesStore().invalidate()
+    await chars.load(true)
+    const reclaimedMb = (result.reclaimedBytes / (1024 * 1024)).toFixed(2)
+    ui.addToast(
+      `已合并 ${result.redundantFiles} 份重复副本，无损迁移 ${result.migratedChats} 段对话，释放 ${reclaimedMb} MB`,
+      'success',
+      5000,
+    )
+  } catch (e: unknown) {
+    ui.addToast(`合并重复副本失败：${getApiErrorMessage(e)}`, 'error')
+  } finally {
+    deduplicating.value = false
+  }
+}
 
 async function removeCharacter(avatar: string, name: string) {
   if (!await confirmDialog({ title: '删除角色', message: `删除角色「${name}」及其聊天记录？`, danger: true, confirmText: '删除' })) return
   try {
     await deleteCharacter(avatar)
+    chars.removeCharactersLocally([avatar])
+    selectedAvatars.value = selectedAvatars.value.filter((av) => av !== avatar)
     useRecentChatsStore().reset()
     useChatFilesStore().reset()
     useStoriesStore().invalidate()
     ui.addToast('角色已删除', 'success')
-    await chars.load(true)
   } catch (e: unknown) {
     ui.addToast(`删除失败：${getApiErrorMessage(e)}`, 'error')
   }
@@ -121,8 +346,6 @@ async function exportCard(avatar: string, format: 'png' | 'json') {
   }
 }
 
-// 批量导入：并发受限（服务端每张卡要做解析 + 缩略图生成），
-// 单项失败不影响其他项，进度与结果聚合展示
 const IMPORT_CONCURRENCY = 3
 const importing = ref(false)
 const importProgress = ref({ done: 0, total: 0 })
@@ -163,7 +386,6 @@ async function importFiles(files: File[]) {
     const succeeded = results.length - failures.length
 
     if (succeeded) ui.addToast(`已导入 ${succeeded} 张角色卡`, 'success')
-    // 失败逐张提示（带原因），超过 5 张时聚合，避免刷屏
     if (failures.length <= 5) {
       for (const failure of failures) {
         ui.addToast(`导入失败 ${failure.file.name}：${getApiErrorMessage(failure.error)}`, 'error', 6000)
@@ -293,6 +515,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onMenuKeydown)
+  if (filterDebounceTimer) clearTimeout(filterDebounceTimer)
 })
 </script>
 
@@ -312,12 +535,21 @@ onBeforeUnmount(() => {
       <div class="rounded-2xl border-2 border-dashed border-brand-500/60 bg-surface px-10 py-8 text-center shadow-glow">
         <p class="text-2xl">🎴</p>
         <p class="mt-2 text-base font-semibold text-ink-primary">松手导入角色卡</p>
-        <p class="mt-1 text-sm text-ink-muted">支持 PNG / JSON / YAML / CHARX / BYAF，可多选</p>
+        <p class="mt-1 text-sm text-ink-muted">支持 PNG / JSON / YAML / CHARX / BYAF，相同卡体自动按哈希去重</p>
       </div>
     </div>
 
     <AppPageHeader title="角色库" :subtitle="`${chars.characters.length} 个私人角色`" back-to="/browse" mobile-only-back mobile-actions-below width="page">
       <template #actions>
+        <AppButton
+          v-if="duplicateInfo.duplicateGroupCount > 0"
+          variant="gradient"
+          size="sm"
+          :loading="deduplicating"
+          @click="handleMergeDuplicates"
+        >
+          合并重复副本 ({{ duplicateInfo.redundantCount }})
+        </AppButton>
         <AppButton variant="secondary" size="sm" @click="router.push('/import/script')">链接搬运</AppButton>
         <AppButton variant="secondary" size="sm" :disabled="importing" @click="importCards">
           {{ importing ? `导入 ${importProgress.done}/${importProgress.total}` : '本地导入' }}
@@ -329,18 +561,104 @@ onBeforeUnmount(() => {
 
     <LibrarySubNav />
 
-    <main class="page-shell space-y-6 animate-fade-in-up">
-      <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <span class="text-sm text-ink-secondary">总数 <span class="ml-1 font-semibold tabular-nums text-ink-primary">{{ chars.characters.length }}</span></span>
-        <span class="text-sm text-ink-secondary">收藏 <span class="ml-1 font-semibold tabular-nums text-accent-300">{{ favoriteCount }}</span></span>
-        <p class="hidden text-xs text-ink-muted md:block">支持点击“本地导入”或把 PNG / JSON / CHARX 卡体文件直接拖进页面。</p>
+    <main class="page-shell space-y-5 animate-fade-in-up">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
+          <span class="text-sm text-ink-secondary">总数 <span class="ml-1 font-semibold tabular-nums text-ink-primary">{{ chars.characters.length }}</span></span>
+          <span class="text-sm text-ink-secondary">收藏 <span class="ml-1 font-semibold tabular-nums text-accent-300">{{ favoriteCount }}</span></span>
+          <span v-if="duplicateInfo.duplicateGroupCount > 0" class="text-sm text-warning-strong">
+            重复组 <span class="ml-1 font-semibold tabular-nums">{{ duplicateInfo.duplicateGroupCount }}</span>（冗余 {{ duplicateInfo.redundantCount }} 份）
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="inline-flex h-8 items-center rounded-lg border px-3 text-xs font-medium transition-colors"
+          :class="ui.privacyBlur
+            ? 'border-brand-500 bg-brand-500/15 text-brand-300'
+            : 'border-border-subtle bg-surface text-ink-secondary hover:text-ink-primary'"
+          :aria-pressed="ui.privacyBlur"
+          @click="ui.togglePrivacyBlur()"
+        >
+          隐私模糊
+        </button>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="min-w-0 max-w-md flex-1">
-          <SearchInput v-model="filter" placeholder="过滤名称 / 描述 / 标签" />
+      <!-- 搜索 + 筛选药丸 + 排序下拉 -->
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="min-w-0 max-w-md flex-1">
+            <SearchInput v-model="filter" placeholder="搜索名称 / 文件名 / 简介 / 作者说明 / 场景 / 作者 / 标签…" />
+          </div>
+          <AppSelect v-model="sortBy" class="w-36 shrink-0" aria-label="排序方式">
+            <option value="imported">最近导入</option>
+            <option value="recentChat">最近对话</option>
+            <option value="name">名称</option>
+            <option value="size">体积</option>
+          </AppSelect>
+          <p class="shrink-0 text-sm text-ink-muted">共 {{ filtered.length }} 个角色</p>
         </div>
-        <p class="shrink-0 text-sm text-ink-muted">共 {{ filtered.length }} 个角色</p>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="角色状态筛选">
+            <button
+              type="button"
+              class="rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors"
+              :class="activeFilter === 'all' ? 'bg-brand-500/15 text-brand-300 ring-brand-500/50' : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary'"
+              @click="activeFilter = 'all'"
+            >
+              全部 ({{ chars.characters.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors"
+              :class="activeFilter === 'favorites' ? 'bg-brand-500/15 text-brand-300 ring-brand-500/50' : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary'"
+              @click="activeFilter = 'favorites'"
+            >
+              已收藏 ({{ favoriteCount }})
+            </button>
+            <button
+              type="button"
+              class="rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors"
+              :class="activeFilter === 'duplicates' ? 'bg-warning/20 text-warning-strong ring-warning/50' : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary'"
+              @click="activeFilter = 'duplicates'"
+            >
+              重复副本 ({{ duplicateInfo.redundantCount }})
+            </button>
+            <button
+              type="button"
+              class="rounded-full px-3 py-1 text-xs font-medium ring-1 transition-colors"
+              :class="activeFilter === 'noChat' ? 'bg-brand-500/15 text-brand-300 ring-brand-500/50' : 'bg-surface text-ink-secondary ring-border-subtle hover:text-ink-primary'"
+              @click="activeFilter = 'noChat'"
+            >
+              尚无对话 ({{ noChatCount }})
+            </button>
+          </div>
+
+          <!-- 批量管理栏 -->
+          <div v-if="visibleCharacters.length > 0" class="flex flex-wrap items-center gap-2">
+            <AppButton size="sm" variant="ghost" @click="toggleSelectAllVisible">
+              {{ allVisibleSelected ? '取消全选可见' : '全选当前可见' }}
+            </AppButton>
+            <AppButton
+              v-if="selectedAvatars.length > 0"
+              size="sm"
+              variant="ghost"
+              @click="selectedAvatars = []"
+            >
+              清空已选
+            </AppButton>
+            <AppButton
+              v-if="selectedAvatars.length > 0"
+              size="sm"
+              variant="danger"
+              :loading="batchDeleting"
+              @click="batchDeleteSelected"
+            >
+              批量删除 ({{ selectedAvatars.length }})
+            </AppButton>
+          </div>
+        </div>
       </div>
 
       <div v-if="chars.loading && chars.characters.length === 0" class="flex justify-center py-16">
@@ -363,7 +681,7 @@ onBeforeUnmount(() => {
         v-else-if="filtered.length === 0"
         icon="search"
         title="没有匹配的角色"
-        description="换个关键词试试。"
+        description="换个关键词或切换筛选条件试试。"
       />
       <AppCard v-else padding="none">
         <div
@@ -373,14 +691,21 @@ onBeforeUnmount(() => {
           :class="[
             'group grid md:grid-cols-[1fr_auto] gap-3 px-4 py-3.5 items-center transition-colors hover:bg-ink-primary/[0.03]',
             idx !== 0 ? 'border-t border-border-subtle' : '',
+            selectedSet.has(character.avatar) ? 'bg-brand-500/[0.04]' : '',
           ]"
         >
           <div class="flex items-center gap-3 min-w-0">
+            <AppCheckbox
+              :model-value="selectedSet.has(character.avatar)"
+              :aria-label="`选择 ${character.name}`"
+              @update:model-value="toggleSelectAvatar(character.avatar, $event)"
+            />
             <img
               v-if="character.avatar && character.avatar !== 'none' && !brokenAvatars[character.avatar]"
               :src="`/thumbnail?type=avatar&file=${encodeURIComponent(character.avatar)}${character.content_hash ? `&v=${encodeURIComponent(character.content_hash.slice(0, 16))}` : ''}`"
               :alt="character.name"
-              class="w-12 h-12 rounded-lg object-cover shrink-0 ring-1 ring-border-subtle group-hover:ring-brand-500/40 transition-all cursor-pointer"
+              class="w-12 h-12 rounded-lg object-cover shrink-0 ring-1 ring-border-subtle group-hover:ring-brand-500/40 transition cursor-pointer"
+              :class="ui.privacyBlur ? 'blur-md hover:blur-none group-hover:blur-none' : ''"
               loading="lazy"
               @error="brokenAvatars[character.avatar] = true"
               @click="router.push(`/character/${encodeURIComponent(character.avatar)}`)"
@@ -404,7 +729,20 @@ onBeforeUnmount(() => {
                 >
                   <span class="text-base">{{ character.fav === 'true' ? '★' : '☆' }}</span>
                 </button>
+                <span
+                  v-if="duplicateInfo.redundantAvatars.has(character.avatar)"
+                  class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-strong ring-1 ring-warning/25"
+                >
+                  重复副本
+                </span>
+                <span
+                  v-else-if="duplicateInfo.duplicateAvatars.has(character.avatar)"
+                  class="rounded bg-brand-500/15 px-1.5 py-0.5 text-[10px] font-medium text-brand-300"
+                >
+                  主卡（含重复）
+                </span>
                 <span class="text-[11px] text-ink-muted shrink-0">{{ formatChatFootprint(character.chat_size) }}</span>
+                <span v-if="character.data_size" class="text-[11px] text-ink-muted shrink-0">· 卡体 {{ formatBytes(character.data_size) }}</span>
               </div>
               <p class="mt-0.5 text-xs text-ink-muted line-clamp-2 leading-relaxed">
                 {{ cleanCardPreview(character) }}
@@ -449,7 +787,6 @@ onBeforeUnmount(() => {
               </svg>
             </button>
             <template v-if="openMenu === character.avatar">
-              <!-- 透明遮罩负责「点击外部关闭」 -->
               <div class="fixed inset-0 z-30" @click="openMenu = ''" />
               <div
                 role="menu"

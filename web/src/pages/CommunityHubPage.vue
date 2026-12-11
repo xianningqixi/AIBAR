@@ -37,8 +37,13 @@ const source = ref<HubSource>(session.isAdmin && route.query.source === 'discord
 const catalog = useCommunityCatalogStore()
 const cardUpload = useDiscordCardUploadStore()
 const { works, previousWorks, loading, loadingMore, search, type, ranking, noImage, favoritesOnly, mineOnly, hasMore, activeTag, availableTags, stale, error: catalogError } = storeToRefs(catalog)
-if (typeof route.query.q === 'string' && route.query.q.trim()) {
-  search.value = route.query.q.trim()
+const initialQuerySearch = typeof route.query.q === 'string' ? route.query.q.trim() : undefined
+let forceInitialLoadForQuery = false
+if (initialQuerySearch !== undefined) {
+  if (search.value !== initialQuerySearch || initialQuerySearch.length > 0) {
+    search.value = initialQuerySearch
+    forceInitialLoadForQuery = true
+  }
 }
 const { loadWorks, loadTags } = catalog
 const displayedWorks = computed(() => (works.value.length ? works.value : loading.value ? previousWorks.value : []))
@@ -46,6 +51,12 @@ const isRefreshingOverlay = computed(() => loading.value && previousWorks.value.
 const loadMoreSentinel = ref<HTMLElement | null>(null)
 let sentinelObserver: IntersectionObserver | null = null
 const moreFiltersOpen = ref(false)
+const tagFilterSearch = ref('')
+const filteredAvailableTags = computed(() => {
+  const q = tagFilterSearch.value.trim().toLowerCase()
+  if (!q) return availableTags.value
+  return availableTags.value.filter((item) => item.tag.toLowerCase().includes(q))
+})
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 const hasFilters = computed(() => Boolean(search.value.trim() || type.value || activeTag.value || favoritesOnly.value || mineOnly.value))
 const importUrl = ref('')
@@ -124,6 +135,16 @@ function selectSource(next: HubSource) {
   if (next === 'community' && !works.value.length) void loadWorks()
 }
 
+watch(
+  () => route.query.q,
+  (q) => {
+    if (q === undefined) return
+    const next = routeQueryText(q)
+    if (next !== search.value) {
+      search.value = next
+    }
+  },
+)
 watch(
   () => route.query.source,
   (value) => {
@@ -346,7 +367,10 @@ watch(loadMoreSentinel, (el) => {
 
 onMounted(() => {
   if (source.value === 'community') {
-    if (!works.value.length || stale.value) void loadWorks()
+    if (!works.value.length || stale.value || forceInitialLoadForQuery) {
+      forceInitialLoadForQuery = false
+      void loadWorks()
+    }
     if (!availableTags.value.length || stale.value) void loadTags()
   }
   setupSentinelObserver()
@@ -396,6 +420,17 @@ onBeforeUnmount(() => {
               <SearchInput v-model="search" class="min-w-0 flex-1" placeholder="搜索标题、作者或简介" size="lg" />
               <div class="flex flex-wrap items-center gap-2">
                 <AppSegmentedControl v-model="type" size="sm" :options="typeFilters" aria-label="作品类型" />
+                <button
+                  type="button"
+                  class="inline-flex h-9 shrink-0 items-center rounded-lg border px-3 text-xs font-medium transition-colors"
+                  :class="ui.privacyBlur
+                    ? 'border-brand-500 bg-brand-500/10 text-brand-300'
+                    : 'border-border bg-surface text-ink-secondary hover:bg-surface-sunken'"
+                  :aria-pressed="ui.privacyBlur"
+                  @click="ui.togglePrivacyBlur()"
+                >
+                  隐私模糊
+                </button>
                 <button
                   class="inline-flex h-9 shrink-0 items-center rounded-lg border px-3 text-xs font-medium transition-colors"
                   :class="moreFiltersOpen || favoritesOnly || mineOnly || noImage || activeTag
@@ -603,13 +638,24 @@ onBeforeUnmount(() => {
             <AppCheckbox v-model="favoritesOnly">仅看收藏</AppCheckbox>
             <AppCheckbox v-model="mineOnly">仅看我发布的</AppCheckbox>
             <AppCheckbox v-model="noImage">无图模式</AppCheckbox>
+            <AppCheckbox :model-value="ui.privacyBlur" @update:model-value="ui.setPrivacyBlur($event)">隐私模糊封面</AppCheckbox>
           </div>
         </div>
 
         <div v-if="availableTags.length" class="space-y-3">
-          <h4 class="text-xs font-semibold uppercase tracking-wide text-ink-muted">标签</h4>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              标签 ({{ availableTags.length }})
+            </h4>
+          </div>
+          <SearchInput
+            v-if="availableTags.length > 16"
+            v-model="tagFilterSearch"
+            placeholder="搜索社区标签…"
+          />
+          <div class="flex max-h-64 flex-wrap gap-2 overflow-y-auto pr-1">
             <button
+              v-if="!tagFilterSearch.trim()"
               :class="[
                 'inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
                 !activeTag
@@ -619,7 +665,7 @@ onBeforeUnmount(() => {
               @click="activeTag = ''"
             >全部标签</button>
             <button
-              v-for="item in availableTags"
+              v-for="item in filteredAvailableTags"
               :key="item.tag"
               :class="[
                 'inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',

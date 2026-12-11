@@ -23,7 +23,9 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppTextarea from '@/components/ui/AppTextarea.vue'
 import AppSpinner from '@/components/ui/AppSpinner.vue'
+import SearchInput from '@/components/ui/SearchInput.vue'
 import ImageGenerateBox from '@/components/image/ImageGenerateBox.vue'
 import { getApiErrorMessage } from '@/api/client'
 import { confirmDialog, promptDialog } from '@/composables/useDialog'
@@ -32,6 +34,7 @@ import { analyzeCharacterRuntime } from '@/lib/characterRuntime'
 import { testConnection } from '@/api/generate'
 import { useChatFilesStore } from '@/stores/chatFiles'
 import { getChatDraftKey } from '@/lib/accountStorage'
+import { formatRelative, stripJsonlName } from '@/lib/format'
 import { getProviderLabel } from '@/lib/providers'
 import { buildChatMessageImagePrompt } from '@/lib/imagePrompts'
 import { formatModelPricing } from '@/lib/points'
@@ -66,7 +69,19 @@ const imagePrompt = ref('')
 const inputDraft = ref('')
 const newChatDialogOpen = ref(false)
 const creatingNewChat = ref(false)
+const chatListSearch = ref('')
+const guidePanelOpen = ref(false)
+const guideDraft = ref('')
+const savingGuide = ref(false)
+const bookmarksExpanded = ref(false)
+const messageListRef = ref<InstanceType<typeof MessageList> | null>(null)
 const compatibilityRequired = ref(false)
+
+const GUIDE_PRESETS = [
+  { label: '慢热细腻', text: '放慢叙事节奏，注重环境氛围、微表情与心理细节描写，不要急于推进结局。' },
+  { label: '加快推进冲突', text: '加快剧情推进节奏，主动引入新的戏剧冲突、突发事件或关键线索。' },
+  { label: '减少旁白多对白', text: '减少冗长的心理与环境旁白，以自然生动的角色对白和直接动作交互为主。' },
+] as const
 const {
   dialogOpen: compatibilityDialogOpen,
   launching: compatibilityLaunching,
@@ -118,9 +133,17 @@ watch(inputDraft, (value) => {
 })
 
 async function initChat() {
-  const seq = ++initSeq
   const avatar = routeAvatar.value
   const requestedChatFile = routeChatFile.value
+  if (
+    chat.ready
+    && chat.character?.avatar === avatar
+    && requestedChatFile
+    && chat.currentChatFile === stripJsonlName(requestedChatFile)
+  ) {
+    return
+  }
+  const seq = ++initSeq
   compatibilityRequired.value = false
   resetCompatibilityGate()
   // 切换路由时立即中断前一个会话的在途流式生成与记忆整理，防止晚到请求错写新文件或复活旧文件。
@@ -301,12 +324,99 @@ const activeAttachmentCount = computed(() => (
   (chat.selectedWorld ? 1 : 0)
   + chat.selectedModIds.length
   + (chat.chatPersona ? 1 : 0)
+  + (chat.sessionGuide.trim() ? 1 : 0)
 ))
+
+const filteredChatList = computed(() => {
+  const q = chatListSearch.value.trim().toLowerCase()
+  if (!q) return chatList.value
+  return chatList.value.filter((entry) =>
+    [entry.file_id, entry.file_name, entry.mes].some((field) => (field || '').toLowerCase().includes(q)),
+  )
+})
+
+function isActiveChatEntry(entry: ChatEntry): boolean {
+  const id = entry.file_id || stripJsonlName(entry.file_name)
+  return Boolean(chat.currentChatFile && chat.currentChatFile === id)
+}
+
+const bookmarkedTurns = computed(() =>
+  chat.messages
+    .map((message, index) => ({ message, index }))
+    .filter((item) => Boolean(item.message.bookmarked)),
+)
+
+function toggleGuidePanel() {
+  if (!guidePanelOpen.value) {
+    guideDraft.value = chat.sessionGuide
+  }
+  guidePanelOpen.value = !guidePanelOpen.value
+}
+
+function applyGuidePreset(presetText: string) {
+  const cur = guideDraft.value.trim()
+  if (cur.includes(presetText)) return
+  guideDraft.value = (cur ? `${cur}\n${presetText}` : presetText).slice(0, 2000)
+}
+
+async function saveSessionGuide() {
+  if (savingGuide.value) return
+  savingGuide.value = true
+  try {
+    await chat.setSessionGuide(guideDraft.value)
+    guidePanelOpen.value = false
+    ui.addToast(guideDraft.value.trim() ? '本局剧情指引已生效' : '已清空本局指引', 'success')
+  } finally {
+    savingGuide.value = false
+  }
+}
+
+async function clearSessionGuide() {
+  guideDraft.value = ''
+  await saveSessionGuide()
+}
+
+function applyActionSuggestion(suggestion: string) {
+  inputDraft.value = suggestion
+  chat.clearActionSuggestions()
+  ui.addToast('已填入行动灵感，可直接发送或微调', 'info', 2000)
+}
 
 function handleStop() { chat.stopGeneration() }
 function handleRegenerate() { chat.regenerateLast() }
 function handleContinue() { chat.continueLastReply() }
 function handleEdit(index: number, content: string) { chat.editMessage(index, content) }
+async function handleGuidedRewrite(index: number) {
+  const guidance = await promptDialog({
+    title: '带意见重写',
+    message: '告诉模型这轮哪里需要调整（例如：保留事件进展，但语气更冷淡、减少心理旁白）',
+    placeholder: '输入本轮重写指导意见…',
+    confirmText: '按意见重写',
+  })
+  if (!guidance?.trim()) return
+  await chat.regenerateWithGuidance(index, guidance)
+}
+async function handleBranch(index: number) {
+  try {
+    const branchFile = await chat.branchFromMessage(index)
+    if (!branchFile || !character.value) return
+    ui.addToast('已从此处创建新分支会话', 'success')
+    await router.replace({
+      path: `/chat/${encodeURIComponent(character.value.avatar)}`,
+      query: { chat: branchFile },
+    })
+    void loadChatList()
+  } catch (e: unknown) {
+    ui.addToast(`分支创建失败：${getApiErrorMessage(e)}`, 'error')
+  }
+}
+async function handleToggleBookmark(index: number) {
+  await chat.toggleBookmark(index)
+}
+function jumpToBookmark(index: number) {
+  ui.sidePanelOpen = false
+  void messageListRef.value?.scrollToMessage(index)
+}
 async function handleDelete(index: number) {
   const target = chat.messages[index]
   if (!target) return
@@ -584,7 +694,9 @@ watch(() => route.fullPath, initChat)
     </AppDialog>
 
     <MessageList
+      ref="messageListRef"
       :messages="chat.messages"
+      :chat-key="`${chat.character?.avatar || ''}:${chat.currentChatFile}`"
       :loading="chat.loading"
       :streaming="throttledStreamingContent"
       :streaming-reasoning="throttledStreamingReasoning"
@@ -597,9 +709,12 @@ watch(() => route.fullPath, initChat)
       @edit="handleEdit"
       @delete="handleDelete"
       @regenerate="handleRegenerate"
+      @guided-rewrite="handleGuidedRewrite"
       @continue="handleContinue"
       @swipe="handleSwipe"
       @generate-image="openMessageImagePanel"
+      @branch="handleBranch"
+      @toggle-bookmark="handleToggleBookmark"
     />
 
     <!-- 与消息列同宽同边距，错误条不会比气泡更宽 -->
@@ -639,6 +754,128 @@ watch(() => route.fullPath, initChat)
           <AppButton size="sm" variant="secondary" :disabled="chat.isStreaming" @click="chat.regenerateLast()">重试生成</AppButton>
           <button type="button" class="px-1 text-xs opacity-70 hover:opacity-100" aria-label="关闭提醒" @click="chat.dismissInsufficientPointsAlert()">✕</button>
         </div>
+      </div>
+    </div>
+
+    <!-- 本局指引 + 行动灵感快捷栏 -->
+    <div class="mx-auto w-full max-w-4xl px-4 pt-1.5 md:px-6">
+      <div
+        v-if="guidePanelOpen"
+        class="mb-2.5 rounded-xl border border-brand-500/30 bg-surface-elevated p-3 shadow-lg ring-1 ring-brand-500/15"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="text-xs font-semibold text-ink-primary">本局剧情与文风指引</p>
+            <p class="text-[11px] text-ink-muted">仅对当前会话存档生效，不污染原始角色卡设定。</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in GUIDE_PRESETS"
+              :key="preset.label"
+              type="button"
+              class="rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-[11px] text-ink-secondary transition-colors hover:border-brand-500/40 hover:text-brand-300"
+              @click="applyGuidePreset(preset.text)"
+            >
+              + {{ preset.label }}
+            </button>
+          </div>
+        </div>
+        <div class="mt-2">
+          <AppTextarea
+            v-model="guideDraft"
+            :rows="3"
+            auto-grow
+            :max-height="160"
+            placeholder="例如：放慢节奏，多描写环境与心理，每次回复不超过两段…"
+          />
+        </div>
+        <div class="mt-2 flex items-center justify-between gap-2">
+          <span class="text-[11px] tabular-nums text-ink-muted">{{ guideDraft.length }} / 2000</span>
+          <div class="flex items-center gap-2">
+            <AppButton
+              v-if="chat.sessionGuide.trim() || guideDraft.trim()"
+              size="sm"
+              variant="ghost"
+              :disabled="savingGuide"
+              @click="clearSessionGuide"
+            >
+              清空
+            </AppButton>
+            <AppButton size="sm" variant="ghost" @click="guidePanelOpen = false">收起</AppButton>
+            <AppButton size="sm" variant="gradient" :loading="savingGuide" @click="saveSessionGuide">保存指引</AppButton>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="chat.actionSuggestions.length"
+        class="mb-2 flex flex-wrap items-center gap-1.5"
+        aria-label="下一步行动灵感"
+      >
+        <button
+          v-for="(item, idx) in chat.actionSuggestions"
+          :key="idx"
+          type="button"
+          class="max-w-full truncate rounded-full border border-brand-500/35 bg-brand-500/10 px-3 py-1 text-left text-xs text-brand-200 transition-colors hover:bg-brand-500/20"
+          :title="item"
+          @click="applyActionSuggestion(item)"
+        >
+          ⚡ {{ item }}
+        </button>
+        <button
+          type="button"
+          class="rounded-full p-1 text-xs text-ink-muted transition-colors hover:text-ink-primary"
+          aria-label="清除行动灵感"
+          @click="chat.clearActionSuggestions()"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+          :class="chat.sessionGuide.trim() || guidePanelOpen
+            ? 'border-brand-500/45 bg-brand-500/12 text-brand-300'
+            : 'border-border-subtle bg-surface text-ink-secondary hover:border-brand-500/35 hover:text-ink-primary'"
+          @click="toggleGuidePanel"
+        >
+          <span
+            v-if="chat.sessionGuide.trim()"
+            class="h-1.5 w-1.5 rounded-full bg-brand-400"
+            aria-hidden="true"
+          />
+          <span>本局指引</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:border-brand-500/35 hover:text-brand-300 disabled:cursor-not-allowed disabled:opacity-40"
+          :disabled="chat.loading || !chat.ready || chat.isStreaming || noModelAvailable || chat.actionSuggestionsLoading"
+          @click="chat.suggestNextActions()"
+        >
+          <span>⚡</span>
+          <span>{{ chat.actionSuggestionsLoading ? '灵感生成中…' : '行动灵感' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:border-brand-500/35 hover:text-ink-primary"
+          @click="ui.openModelDrawer('workbench')"
+        >
+          <span>透视台</span>
+        </button>
+
+        <button
+          v-if="bookmarkedTurns.length > 0"
+          type="button"
+          class="inline-flex items-center gap-1 rounded-full border border-warning/35 bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning-strong transition-colors hover:bg-warning/20"
+          @click="bookmarksExpanded = true; ui.sidePanelOpen = true"
+        >
+          <span>★</span>
+          <span>书签 ({{ bookmarkedTurns.length }})</span>
+        </button>
       </div>
     </div>
 
@@ -687,36 +924,86 @@ watch(() => route.fullPath, initChat)
           <AppButton size="sm" variant="danger" @click="clearCurrent">清空消息</AppButton>
         </div>
 
+        <div v-if="bookmarkedTurns.length > 0" class="space-y-2">
+          <button
+            type="button"
+            class="flex w-full items-center justify-between text-[11px] font-semibold text-warning-strong"
+            @click="bookmarksExpanded = !bookmarksExpanded"
+          >
+            <span>★ 书签 ({{ bookmarkedTurns.length }})</span>
+            <span class="text-ink-muted">{{ bookmarksExpanded ? '收起' : '展开跳转' }}</span>
+          </button>
+          <div v-if="bookmarksExpanded" class="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+            <button
+              v-for="item in bookmarkedTurns"
+              :key="item.index"
+              type="button"
+              class="w-full rounded-lg border border-warning/25 bg-warning/5 p-2.5 text-left transition-colors hover:border-warning/50 hover:bg-warning/10"
+              @click="jumpToBookmark(item.index)"
+            >
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <span class="font-semibold text-warning-strong">
+                  #{{ item.index + 1 }} · {{ item.message.role === 'user' ? '玩家' : (chat.character?.name || '角色') }}
+                </span>
+                <span class="text-ink-muted">点击定位 →</span>
+              </div>
+              <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
+                {{ item.message.content }}
+              </p>
+            </button>
+          </div>
+        </div>
+
         <div>
-          <h4 class="text-[11px] font-semibold text-ink-muted mb-2">
-            历史聊天
-          </h4>
+          <div class="mb-2 flex items-center justify-between">
+            <h4 class="text-[11px] font-semibold text-ink-muted">
+              历史聊天 ({{ chatList.length }})
+            </h4>
+          </div>
+          <div v-if="chatList.length > 5" class="mb-2.5">
+            <SearchInput v-model="chatListSearch" placeholder="搜索会话名称或内容…" />
+          </div>
           <div v-if="loadingChats" class="text-xs text-ink-muted py-3 text-center">加载中…</div>
           <div v-else class="space-y-2">
             <AppCard
-              v-for="entry in chatList"
+              v-for="entry in filteredChatList"
               :key="entry.file_name"
               padding="none"
               hover
+              :class="isActiveChatEntry(entry) ? 'ring-1 ring-brand-500/50 bg-brand-500/[0.06]' : ''"
             >
               <div class="p-3">
-                <button
-                  class="block w-full text-left text-sm text-ink-primary hover:text-brand-400 truncate transition-colors"
-                  @click="openChat(entry.file_name)"
-                >
-                  {{ entry.file_id || entry.file_name }}
-                </button>
+                <div class="flex items-center justify-between gap-2">
+                  <button
+                    class="min-w-0 flex-1 text-left text-sm font-medium text-ink-primary hover:text-brand-400 truncate transition-colors"
+                    @click="openChat(entry.file_name)"
+                  >
+                    {{ entry.file_id || stripJsonlName(entry.file_name) }}
+                  </button>
+                  <span
+                    v-if="isActiveChatEntry(entry)"
+                    class="shrink-0 rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-medium text-brand-300 ring-1 ring-brand-500/30"
+                  >
+                    当前会话
+                  </span>
+                </div>
                 <p class="mt-1 text-xs text-ink-muted line-clamp-2 leading-relaxed">
                   {{ entry.mes || '（暂无消息）' }}
                 </p>
-                <div class="mt-2.5 flex flex-wrap gap-3 text-xs">
+                <div class="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted">
+                  <span>{{ entry.chat_items || 0 }} 条消息</span>
+                  <span>{{ formatRelative(entry.last_mes) }}</span>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-3 text-xs">
                   <button class="text-ink-secondary hover:text-ink-primary transition-colors" @click="makeDefault(entry)">设默认</button>
                   <button class="text-ink-secondary hover:text-ink-primary transition-colors" @click="renameEntry(entry)">重命名</button>
                   <button class="text-danger transition-colors hover:text-danger-strong" @click="deleteEntry(entry)">删除</button>
                 </div>
               </div>
             </AppCard>
-            <p v-if="chatList.length === 0" class="text-xs text-ink-muted py-2 text-center">暂无聊天记录</p>
+            <p v-if="filteredChatList.length === 0" class="text-xs text-ink-muted py-2 text-center">
+              {{ chatList.length === 0 ? '暂无聊天记录' : '没有匹配的会话' }}
+            </p>
           </div>
         </div>
       </div>

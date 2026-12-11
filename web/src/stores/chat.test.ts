@@ -284,4 +284,83 @@ describe('chat store', () => {
     await chat.deleteMessage(1)
     expect(chat.memorySummary).toBe('')
   })
+
+  it('injects sessionGuide into generation payload and persists it in chat metadata', async () => {
+    await chat.setSessionGuide('放慢节奏，每次回复不超过两段。')
+    expect(chat.sessionGuide).toBe('放慢节奏，每次回复不超过两段。')
+    expect(saveChat).toHaveBeenLastCalledWith(
+      '测试角色',
+      expect.any(String),
+      'test.png',
+      [],
+      expect.objectContaining({
+        aibar: expect.objectContaining({ guide: '放慢节奏，每次回复不超过两段。' }),
+      }),
+      undefined,
+    )
+
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([{ content: '收到指引的回复' }]))
+    await chat.sendMessage('推门进入')
+
+    const genPayload = vi.mocked(generateReplyStream).mock.calls[0]?.[0] as {
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(genPayload.messages[0]?.content).toContain('[本局剧情与文风指引]')
+    expect(genPayload.messages[0]?.content).toContain('放慢节奏，每次回复不超过两段。')
+  })
+
+  it('regenerateWithGuidance appends a new swipe using temporary guidance without polluting stored messages', async () => {
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([{ content: '第一版冗长旁白' }]))
+    await chat.sendMessage('打招呼')
+
+    vi.mocked(generateReplyStream).mockImplementation(streamOf([{ content: '精简冷淡的新回复' }]))
+    await chat.regenerateWithGuidance(1, '语气更冷淡，减少心理旁白')
+
+    expect(chat.messages).toHaveLength(2)
+    expect(chat.messages[0]?.content).toBe('打招呼')
+    expect(chat.messages[1]).toMatchObject({
+      role: 'assistant',
+      content: '精简冷淡的新回复',
+      swipes: ['第一版冗长旁白', '精简冷淡的新回复'],
+      swipe_id: 1,
+    })
+    const guidedPayload = vi.mocked(generateReplyStream).mock.calls[1]?.[0] as {
+      messages: Array<{ role: string; content: string }>
+    }
+    const lastPromptMsg = guidedPayload.messages[guidedPayload.messages.length - 1]?.content || ''
+    expect(lastPromptMsg).toContain('[本轮重写指导意见：语气更冷淡，减少心理旁白]')
+  })
+
+  it('branchFromMessage slices and clones history into a new branch chat file and switches active session', async () => {
+    vi.mocked(fetchChat).mockResolvedValueOnce({
+      messages: [
+        { role: 'assistant', content: '开场白' },
+        { role: 'user', content: '第一轮选择' },
+        { role: 'assistant', content: '第一轮回应', swipes: ['第一轮回应'] },
+        { role: 'user', content: '第二轮将被裁剪的旧路线' },
+      ],
+      metadata: { aibar: { guide: '保留指引' } },
+      serverHeader: undefined,
+    })
+    await chat.loadChat(character, 'main-session')
+    await chat.toggleBookmark(2)
+    expect(chat.messages[2]?.bookmarked).toBe(true)
+
+    const branchFile = await chat.branchFromMessage(2)
+    expect(branchFile).toMatch(/^测试角色 - 分支 /)
+    expect(chat.currentChatFile).toBe(branchFile)
+    expect(chat.messages).toHaveLength(3)
+    expect(chat.messages[2]?.content).toBe('第一轮回应')
+    expect(chat.messages[2]?.bookmarked).toBe(true)
+    expect(saveChat).toHaveBeenLastCalledWith(
+      '测试角色',
+      branchFile,
+      'test.png',
+      expect.arrayContaining([expect.objectContaining({ content: '第一轮回应' })]),
+      expect.objectContaining({
+        aibar: expect.objectContaining({ branchedFrom: 'main-session', guide: '保留指引' }),
+      }),
+      undefined,
+    )
+  })
 })

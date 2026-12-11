@@ -44,10 +44,32 @@ it('公共发布失败不算导入成功，重试复用已解析的卡并保留�
   expect(store.error).toContain('网络中断')
   await store.publish(source)
   expect(importCharacter).toHaveBeenCalledTimes(1)
-  expect(publishDiscordCommunityWork).toHaveBeenLastCalledWith({ sourceId: '角色.png', source })
+  expect(publishDiscordCommunityWork).toHaveBeenLastCalledWith({
+    sourceId: '角色.png',
+    source,
+    cleanupStagedSource: true,
+  })
   expect(store.workId).toBe('public-work')
   expect(store.status).toBe('duplicate')
   expect(store.file).toBeNull()
+})
+
+it('命中私人库已有角色卡（reused: true）时不清理既有私人角色文件', async () => {
+  vi.mocked(importCharacter).mockResolvedValue({ file_name: '已有角色', reused: true })
+  vi.mocked(publishDiscordCommunityWork).mockResolvedValueOnce({
+    status: 'published',
+    versionId: 'v1',
+    work: { id: 'public-work-2' } as CommunityWork,
+  })
+  const store = useDiscordCardUploadStore()
+  store.selectFile(file())
+  await store.publish(source)
+  expect(publishDiscordCommunityWork).toHaveBeenCalledWith({
+    sourceId: '已有角色.png',
+    source,
+    cleanupStagedSource: false,
+  })
+  expect(store.workId).toBe('public-work-2')
 })
 
 it('上传期间切换账号，不用旧账号的暂存角色继续发布', async () => {

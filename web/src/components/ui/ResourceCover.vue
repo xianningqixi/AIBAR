@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { sharedPrivacyBlur } from '@/stores/ui'
 
 const props = defineProps<{
   src?: string
   title: string
   kind?: 'character' | 'story' | 'mod'
   eager?: boolean
+  unblurred?: boolean
 }>()
+const privacyBlurred = computed(() => sharedPrivacyBlur.value && !props.unblurred)
 const failed = ref(false)
 const loaded = ref(false)
 const imgRef = ref<HTMLImageElement | null>(null)
@@ -48,8 +51,11 @@ function handleError() {
         :key="safeSrc"
         :src="safeSrc"
         alt=""
-        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-[1.035]"
-        :class="loaded ? 'opacity-100' : 'opacity-0'"
+        class="h-full w-full object-cover transition-[transform,opacity,filter] duration-300 group-hover:scale-[1.035]"
+        :class="[
+          loaded ? 'opacity-100' : 'opacity-0',
+          privacyBlurred ? 'blur-md hover:blur-none group-hover:blur-none' : '',
+        ]"
         :loading="eager ? 'eager' : 'lazy'"
         :fetchpriority="eager ? 'high' : 'auto'"
         decoding="async"

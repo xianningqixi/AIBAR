@@ -100,4 +100,23 @@ describe('analyzeCharacterRuntime', () => {
     expect(remoteCard.usesRemoteCode).toBe(true)
     expect(remoteCard.risk).toBe('remote-code')
   })
+
+  it('does not trigger false-positive interactive-html or mvu on creator_notes, lore prose, or depth:null before_char entries', () => {
+    const cleanCard = analyzeCharacterRuntime(character({
+      name: '图书馆向导',
+      creator_notes: '<button>作者排版按钮</button> 本卡不使用 mvu 框架。',
+      first_mes: '欢迎来到旧书库。',
+      character_book: {
+        entries: [{
+          keys: ['书库'],
+          content: '书库里记载着古老的 mvu 铭文与 <audio> 标签史料。',
+          position: 'before_char',
+          extensions: { position: 0, depth: null },
+        }],
+      },
+    }))
+
+    expect(cleanCard.runtime).toBe('aibar')
+    expect(cleanCard.requiresCompatibility).toBe(false)
+  })
 })

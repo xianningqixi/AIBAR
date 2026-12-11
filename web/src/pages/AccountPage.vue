@@ -4,7 +4,17 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
 import { useUiStore } from '@/stores/ui'
+import { useCharactersStore } from '@/stores/characters'
+import { useRecentChatsStore } from '@/stores/recentChats'
+import { useStoriesStore } from '@/stores/stories'
 import { changePassword } from '@/api/auth'
+import {
+  deduplicateCharacters,
+  fetchStorageSummary,
+  type StorageSummary,
+} from '@/api/characters'
+import { getApiErrorMessage } from '@/api/client'
+import { confirmDialog } from '@/composables/useDialog'
 import { useAsyncAction } from '@/composables/useAsyncAction'
 import { useBillingStore } from '@/stores/billing'
 import { formatPoints } from '@/lib/points'
@@ -23,6 +33,74 @@ const redeemCode = ref('')
 const password = reactive({ current: '', next: '', confirm: '' })
 const LEDGER_PAGE_SIZE = 10
 const ledgerPage = ref(1)
+const storageSummary = ref<StorageSummary | null>(null)
+const storageLoading = ref(false)
+const deduplicating = ref(false)
+
+function formatBytes(bytes: number): string {
+  const n = Number(bytes || 0)
+  if (n <= 0) return '0 B'
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+const storageItems = computed(() => {
+  const s = storageSummary.value
+  if (!s) return []
+  return [
+    { key: 'characters', label: '角色卡', count: s.characters.count, bytes: s.characters.bytes, to: '/characters' },
+    { key: 'chats', label: '对话存档', count: s.chats.count, bytes: s.chats.bytes, to: '/browse?tab=chats' },
+    { key: 'stories', label: '故事开局', count: s.stories.count, bytes: s.stories.bytes, to: '/stories' },
+    { key: 'worlds', label: '世界书', count: s.worlds.count, bytes: s.worlds.bytes, to: '/worlds' },
+    { key: 'images', label: '生成图片', count: s.images.count, bytes: s.images.bytes, to: '/settings?tab=image' },
+  ]
+})
+
+async function loadStorageSummary() {
+  storageLoading.value = true
+  try {
+    storageSummary.value = await fetchStorageSummary()
+  } catch {
+    storageSummary.value = null
+  } finally {
+    storageLoading.value = false
+  }
+}
+
+async function handleAccountDeduplicate() {
+  if (deduplicating.value) return
+  deduplicating.value = true
+  try {
+    const preview = await deduplicateCharacters(true)
+    if (!preview.redundantFiles) {
+      ui.addToast('当前没有需要清理的重复角色卡', 'info')
+      await loadStorageSummary()
+      return
+    }
+    const mb = (preview.reclaimedBytes / (1024 * 1024)).toFixed(2)
+    const ok = await confirmDialog({
+      title: '合并重复角色卡副本',
+      message: `检测到 ${preview.duplicateGroups} 组共 ${preview.redundantFiles} 份重复角色卡（可释放 ${mb} MB），所有历史对话存档将无损合并到主卡，是否立即合并？`,
+      confirmText: '立即无损合并',
+    })
+    if (!ok) return
+    const res = await deduplicateCharacters(false)
+    useRecentChatsStore().reset()
+    useStoriesStore().invalidate()
+    void useCharactersStore().load(true)
+    await loadStorageSummary()
+    ui.addToast(
+      `已合并 ${res.redundantFiles} 份重复角色卡，释放 ${(res.reclaimedBytes / (1024 * 1024)).toFixed(2)} MB`,
+      'success',
+    )
+  } catch (e: unknown) {
+    ui.addToast(`去重失败：${getApiErrorMessage(e)}`, 'error')
+  } finally {
+    deduplicating.value = false
+  }
+}
 
 const ledgerTotalPages = computed(() => Math.max(1, Math.ceil(billing.ledger.length / LEDGER_PAGE_SIZE)))
 const paginatedLedger = computed(() => {
@@ -103,7 +181,10 @@ const { loading: redeeming, run: redeem } = useAsyncAction(async () => {
 }, { errorPrefix: '兑换失败' })
 
 const { run: loadBilling } = useAsyncAction(() => billing.load(), { errorPrefix: '积分加载失败' })
-onMounted(loadBilling)
+onMounted(() => {
+  void loadBilling()
+  void loadStorageSummary()
+})
 </script>
 
 <template>
@@ -201,6 +282,67 @@ onMounted(loadBilling)
         </AppCard>
 
         <div class="space-y-6">
+          <AppCard padding="md" class="space-y-4" data-testid="storage-health-card">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-semibold text-ink-primary">资料库存储与健康</h2>
+                <p class="mt-0.5 text-xs text-ink-muted">私人角色、对话存档与媒体资源占用概览</p>
+              </div>
+              <span v-if="storageSummary" class="text-sm font-semibold tabular-nums text-brand-300">
+                {{ formatBytes(storageSummary.totalBytes) }}
+              </span>
+              <span v-else-if="storageLoading" class="text-xs text-ink-muted">统计中…</span>
+            </div>
+
+            <div v-if="storageSummary" class="space-y-3">
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <button
+                  v-for="item in storageItems"
+                  :key="item.key"
+                  type="button"
+                  class="rounded-xl border border-border-subtle bg-surface-sunken p-2.5 text-left transition-colors hover:border-brand-500/40"
+                  @click="router.push(item.to)"
+                >
+                  <p class="text-[11px] text-ink-muted">{{ item.label }}</p>
+                  <p class="mt-1 text-sm font-semibold tabular-nums text-ink-primary">{{ formatBytes(item.bytes) }}</p>
+                  <p class="text-[11px] tabular-nums text-ink-secondary">{{ item.count }} 项</p>
+                </button>
+              </div>
+
+              <div
+                v-if="storageSummary.redundantCharacterFiles > 0"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 p-3 text-xs"
+              >
+                <div class="min-w-0">
+                  <p class="font-semibold text-warning-strong">
+                    检测到 {{ storageSummary.redundantCharacterFiles }} 份重复角色卡副本
+                  </p>
+                  <p class="mt-0.5 text-ink-secondary">
+                    无损合并后预计可释放 {{ formatBytes(storageSummary.reclaimableBytes) }}，历史对话自动归集。
+                  </p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <AppButton size="sm" variant="secondary" @click="router.push('/characters')">查看</AppButton>
+                  <AppButton size="sm" variant="gradient" :loading="deduplicating" @click="handleAccountDeduplicate">
+                    一键合并
+                  </AppButton>
+                </div>
+              </div>
+              <div
+                v-else
+                class="flex items-center justify-between gap-2 rounded-xl border border-success/25 bg-success/10 px-3 py-2 text-xs text-success-strong"
+              >
+                <span>✓ 资料库健康 · 无重复冗余角色卡</span>
+                <button type="button" class="text-brand-300 hover:underline" @click="router.push('/characters')">管理角色库 →</button>
+              </div>
+            </div>
+            <p v-else-if="!storageLoading" class="text-xs text-ink-muted">
+              暂无法读取存储统计，可前往
+              <button type="button" class="text-brand-300 hover:underline" @click="router.push('/characters')">角色库</button>
+              管理文件。
+            </p>
+          </AppCard>
+
           <AppCard
             v-if="session.user && !session.user.password"
             padding="md"

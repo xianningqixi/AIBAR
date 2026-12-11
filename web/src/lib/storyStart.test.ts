@@ -17,8 +17,8 @@ const character: Character = {
   avatar: 'lin-yue.png',
   data: {
     name: '林月',
-    first_mes: '欢迎来到雾城。',
-    alternate_greetings: ['你终于来了。'],
+    first_mes: '欢迎来到雾城，{{user}}。',
+    alternate_greetings: ['{{char}}终于等到你了，{{user}}。'],
   },
 }
 
@@ -29,7 +29,7 @@ describe('chat start persistence', () => {
     vi.setSystemTime(new Date('2026-08-06T04:05:06.000Z'))
   })
 
-  it('seeds a character chat with its opening message and frozen player identity', async () => {
+  it('seeds a character chat with all rendered greeting swipes and frozen player identity', async () => {
     const fileName = await createChatFromCharacter(character, {
       persona: { id: 'persona-1', name: '  周舟  ', description: '  雾城调查员  ' },
       profileId: 'shared-model',
@@ -40,7 +40,13 @@ describe('chat start persistence', () => {
       '林月',
       fileName,
       'lin-yue.png',
-      [{ role: 'assistant', content: '欢迎来到雾城。', date: '2026-08-06T04:05:06.000Z' }],
+      [{
+        role: 'assistant',
+        content: '欢迎来到雾城，周舟。',
+        date: '2026-08-06T04:05:06.000Z',
+        swipes: ['欢迎来到雾城，周舟。', '林月终于等到你了，周舟。'],
+        swipe_id: 0,
+      }],
       expect.objectContaining({
         aibar: expect.objectContaining({
           profileId: 'shared-model',
@@ -52,14 +58,20 @@ describe('chat start persistence', () => {
     expect(setCharacterChat).toHaveBeenCalledWith('lin-yue.png', fileName)
   })
 
-  it('persists the selected alternate greeting', async () => {
+  it('persists the selected alternate greeting index with full swipe list', async () => {
     await createChatFromCharacter(character, {
-      greeting: '你终于来了。',
+      greeting: '林月终于等到你了，User。',
       greetingIndex: 1,
     })
 
     expect(vi.mocked(saveChat).mock.calls[0]?.[3]).toEqual([
-      { role: 'assistant', content: '你终于来了。', date: '2026-08-06T04:05:06.000Z' },
+      {
+        role: 'assistant',
+        content: '林月终于等到你了，User。',
+        date: '2026-08-06T04:05:06.000Z',
+        swipes: ['欢迎来到雾城，User。', '林月终于等到你了，User。'],
+        swipe_id: 1,
+      },
     ])
     expect(vi.mocked(saveChat).mock.calls[0]?.[4]).toEqual(expect.objectContaining({
       aibar: expect.objectContaining({ greetingIndex: 1 }),

@@ -1,16 +1,25 @@
+function asFiniteNumber(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return undefined
+  }
+  if (typeof value === 'string' && !value.trim()) return undefined
+  const number = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(number) ? number : undefined
+}
+
 function analyzeBook(book) {
   const entries = Object.values(asRecord(book).entries || {});
   const requiresCompatibility = entries.some(value => {
     const entry = asRecord(value);
     const ext = asRecord(entry.extensions);
-    const position = Number(ext.position);
-    const depth = Number(ext.depth);
-    return (ext.useProbability === true && Number(ext.probability) < 100)
+    const position = asFiniteNumber(ext.position);
+    const probability = asFiniteNumber(ext.probability);
+    const entryPosition = entry.position;
+    return (ext.useProbability === true && probability !== undefined && probability < 100)
       || (typeof ext.group === 'string' && Boolean(ext.group.trim()))
       || ext.group_override === true
-      || (Number.isFinite(position) && ![0, 1].includes(position))
-      || (Number.isFinite(depth) && depth !== 4)
-      || (entry.position != null && ![0, 1, 'before_char', 'after_char'].includes(entry.position));
+      || (position !== undefined && ![0, 1].includes(position))
+      || (entryPosition !== undefined && entryPosition !== null && entryPosition !== '' && ![0, 1, 'before_char', 'after_char'].includes(entryPosition));
   });
   return { entryCount: entries.length, requiresCompatibility };
 }
@@ -51,14 +60,33 @@ export function analyzeCharacterRuntime(character) {
   const depthPrompt = asRecord(extensions.depth_prompt)
   const depthPromptText = typeof depthPrompt.prompt === 'string' ? depthPrompt.prompt.trim() : ''
 
-  const fullText = serializeForDetection(data)
-  const hasInteractiveHtml = /<(?:iframe|script|button|form|input|select|textarea|canvas|audio|video)\b/i.test(fullText)
-  const hasEventHandler = /\bon[a-z]+\s*=|javascript\s*:/i.test(fullText)
-  const hasAdvancedTemplate = /<%[=-]?[\s\S]*?%>/.test(fullText)
-  const usesMvu = /(?:^|[^a-z])mvu(?:[^a-z]|$)|stat_data|message_variables/i.test(fullText)
+  const promptAndRenderedText = serializeForDetection({
+    first_mes: data.first_mes,
+    alternate_greetings: data.alternate_greetings,
+    mes_example: data.mes_example,
+    system_prompt: data.system_prompt,
+    post_history_instructions: data.post_history_instructions,
+    extensions: data.extensions,
+  })
+  const templateAndCodeText = serializeForDetection({
+    description: data.description,
+    personality: data.personality,
+    scenario: data.scenario,
+    first_mes: data.first_mes,
+    alternate_greetings: data.alternate_greetings,
+    mes_example: data.mes_example,
+    system_prompt: data.system_prompt,
+    post_history_instructions: data.post_history_instructions,
+    character_book: data.character_book,
+    extensions: data.extensions,
+  })
+  const hasInteractiveHtml = /<(?:iframe|script|button|form|input|select|textarea|canvas|audio|video)\b/i.test(promptAndRenderedText)
+  const hasEventHandler = /\bon[a-z]+\s*=|javascript\s*:/i.test(promptAndRenderedText)
+  const hasAdvancedTemplate = /<%[=-]?[\s\S]*?%>/.test(templateAndCodeText)
+  const usesMvu = /(?:^|[^a-z])mvu(?:[^a-z]|$)|stat_data|message_variables/i.test(promptAndRenderedText)
   const usesRemoteCode = (
     /(?:import\s*\(|<script\b[^>]*\bsrc\s*=|https?:\/\/[^\s"']+\.(?:m?js|ts)(?:[?#][^\s"']*)?)/i
-      .test(fullText)
+      .test(promptAndRenderedText)
   )
 
   const capabilities = []

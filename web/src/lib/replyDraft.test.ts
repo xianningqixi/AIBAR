@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Character, ChatMessage, ModelProfile } from '@/api/types'
-import { buildReplyDraftPayload, parseReplyDraftOptions } from './replyDraft'
+import { buildReplyDraftPayload, parseActionSuggestions, parseReplyDraftOptions } from './replyDraft'
 
 const profile: ModelProfile = {
   id: 'profile-1',
@@ -232,5 +232,20 @@ describe('parseReplyDraftOptions', () => {
     expect(options).toHaveLength(2)
     expect(options[0].message).toBe(options[1].message)
     expect(options[0].id).not.toBe(options[1].id)
+  })
+})
+
+describe('parseActionSuggestions', () => {
+  it('parses a JSON array of 3 action suggestions and falls back to numbered lines', () => {
+    expect(parseActionSuggestions('```json\n["接过她递来的伞", "追问昨晚的钟声", "转身走向书架暗门"]\n```')).toEqual([
+      '接过她递来的伞',
+      '追问昨晚的钟声',
+      '转身走向书架暗门',
+    ])
+    expect(parseActionSuggestions('1. 轻声敲响房门\n2. 检查桌上的信件\n3. 退回走廊观察')).toEqual([
+      '轻声敲响房门',
+      '检查桌上的信件',
+      '退回走廊观察',
+    ])
   })
 })

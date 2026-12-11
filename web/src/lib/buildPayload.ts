@@ -2,8 +2,9 @@ import type { Character, ChatMessage, ModelProfile, Preset } from '@/api/types'
 import type { ModItem } from '@/stores/mods'
 import { normalizeText, trimText } from './format'
 
-const HISTORY_CHAR_BUDGET = 48_000
-const HISTORY_MESSAGE_LIMIT = 120
+export const HISTORY_CHAR_BUDGET = 48_000
+export const HISTORY_MESSAGE_LIMIT = 120
+export const SESSION_GUIDE_HEADER = '[本局剧情与文风指引]'
 
 export function selectRecentMessages(
   sourceMessages: ChatMessage[],
@@ -34,11 +35,33 @@ export function buildChatCompletionPayload(
   messages: Array<{ role: string; content: string }>,
   character: Character,
   userName = 'User',
+  sessionGuide = '',
 ): Record<string, unknown> {
+  const trimmedGuide = trimText(sessionGuide).slice(0, 2000)
+  let effectiveMessages = messages
+  if (trimmedGuide) {
+    const guideBlock = `${SESSION_GUIDE_HEADER}\n${trimmedGuide}`
+    const alreadyInjected = messages.some(
+      (m) => m.role === 'system' && m.content.includes(SESSION_GUIDE_HEADER),
+    )
+    if (!alreadyInjected) {
+      const sysIdx = messages.findIndex((m) => m.role === 'system')
+      if (sysIdx !== -1) {
+        effectiveMessages = messages.map((m, idx) => (
+          idx === sysIdx
+            ? { ...m, content: [m.content, guideBlock].filter(Boolean).join('\n\n') }
+            : m
+        ))
+      } else {
+        effectiveMessages = [{ role: 'system', content: guideBlock }, ...messages]
+      }
+    }
+  }
+
   const payload: Record<string, unknown> = {
     type: 'normal',
     aibar_model_id: config.id,
-    messages,
+    messages: effectiveMessages,
     model: config.model,
     temperature: config.temperature,
     max_tokens: config.maxTokens,
@@ -61,6 +84,7 @@ export function getSystemPrompt(
   presetSystemPrompt = '',
   personaDescription = '',
   memorySummary = '',
+  sessionGuide = '',
 ): string {
   const personality = trimText(character.data?.personality || character.personality)
   const scenario = trimText(character.data?.scenario || character.scenario)
@@ -69,6 +93,7 @@ export function getSystemPrompt(
   )
   const systemPrompt = trimText(character.data?.system_prompt)
   const mesExample = trimText(character.data?.mes_example || character.mes_example)
+  const trimmedGuide = trimText(sessionGuide).slice(0, 2000)
 
   const modPrepend = mods
     .filter((m) => m.enabled && m.position === 'system_prepend')
@@ -94,6 +119,7 @@ export function getSystemPrompt(
     presetSystemPrompt ? `额外指令：\n${presetSystemPrompt}` : '',
     systemPrompt ? systemPrompt : '保持角色口吻，直接回应用户，不要解释你是模型。',
     modAppend,
+    trimmedGuide ? `${SESSION_GUIDE_HEADER}\n${trimmedGuide}` : '',
   ].filter(Boolean)
 
   return pieces.join('\n\n')
@@ -122,6 +148,7 @@ export function buildGeneratePayload(
   userName = 'User',
   personaDescription = '',
   memorySummary = '',
+  sessionGuide = '',
 ): Record<string, unknown> {
   const recentMessages = selectRecentMessages(sourceMessages)
 
@@ -150,6 +177,7 @@ export function buildGeneratePayload(
     presetSystemPrompt,
     personaDescription,
     memorySummary,
+    sessionGuide,
   )
   const messages = [{ role: 'system', content: systemPrompt }, ...recentMessages]
   const effectiveConfig: ModelProfile = preset
@@ -162,5 +190,5 @@ export function buildGeneratePayload(
       }
     : config
 
-  return buildChatCompletionPayload(effectiveConfig, messages, character, userName)
+  return buildChatCompletionPayload(effectiveConfig, messages, character, userName, sessionGuide)
 }

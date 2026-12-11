@@ -74,7 +74,7 @@ function toggleMod(id: string) {
         <h3 class="text-sm font-semibold text-ink-primary">{{ title }}</h3>
         <p v-if="description" class="mt-1 text-xs text-ink-muted leading-relaxed max-w-xl">{{ description }}</p>
       </div>
-      <div class="w-full sm:w-56">
+      <div v-if="mods.length > 8 || search.trim()" class="w-full sm:w-56">
         <SearchInput v-model="search" placeholder="搜索 MOD" />
       </div>
     </div>
@@ -101,7 +101,7 @@ function toggleMod(id: string) {
       {{ emptyText }}
     </div>
 
-    <div v-else :class="compact ? 'space-y-3' : 'grid gap-4 md:grid-cols-2'">
+    <div v-else :class="['max-h-80 overflow-y-auto pr-1', compact ? 'space-y-3' : 'grid gap-4 md:grid-cols-2']">
       <label
         v-for="mod in filteredMods"
         :key="mod.id"

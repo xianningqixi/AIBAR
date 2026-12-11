@@ -46,6 +46,11 @@ export function getMetadataModIds(metadata: Record<string, unknown>): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }
 
+export function getMetadataGuide(metadata: Record<string, unknown>): string {
+  const v = getMetadataAibar(metadata).guide
+  return typeof v === 'string' ? v.slice(0, 2000) : ''
+}
+
 export function getMetadataPersona(metadata: Record<string, unknown>): ChatPersonaSnapshot | null {
   const value = getMetadataAibar(metadata).persona
   if (!value || typeof value !== 'object') return null

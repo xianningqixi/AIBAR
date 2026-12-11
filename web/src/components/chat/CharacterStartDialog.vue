@@ -144,6 +144,44 @@ watch(
             <span class="text-xs text-ink-muted">{{ greetings.length ? `${greetings.length} 个开局` : '无预置开局' }}</span>
           </div>
 
+          <!-- 超过 6 个开局时提供紧凑步进器 + 快速跳转下拉，配合下方标签轻松翻阅 18+ 开局 -->
+          <div
+            v-if="greetings.length > 6"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-sunken px-3 py-2 ring-1 ring-border-subtle"
+          >
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+              :disabled="selectedGreetingIndex <= 0"
+              @click="selectedGreetingIndex = Math.max(0, selectedGreetingIndex - 1)"
+            >
+              ← 上一开局
+            </button>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-medium tabular-nums text-brand-300">
+                开局 {{ selectedGreetingIndex + 1 }} / {{ greetings.length }}
+              </span>
+              <select
+                :value="selectedGreetingIndex"
+                aria-label="快速选择开局"
+                class="max-w-[11rem] rounded-lg border border-border bg-surface px-2 py-1 text-xs text-ink-primary focus:outline-none focus:border-brand-500/70"
+                @change="selectedGreetingIndex = Number(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="(g, idx) in greetings" :key="idx" :value="idx">
+                  开局 {{ idx + 1 }} · {{ g.replace(/\s+/g, ' ').slice(0, 14) }}
+                </option>
+              </select>
+            </div>
+            <button
+              type="button"
+              class="rounded-lg px-2.5 py-1 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-35"
+              :disabled="selectedGreetingIndex >= greetings.length - 1"
+              @click="selectedGreetingIndex = Math.min(greetings.length - 1, selectedGreetingIndex + 1)"
+            >
+              下一开局 →
+            </button>
+          </div>
+
           <!-- 横向可选卡片：默认折叠为 3 行，提供沉浸感 -->
           <div v-if="greetings.length > 1" class="flex gap-2 overflow-x-auto pb-1">
             <button

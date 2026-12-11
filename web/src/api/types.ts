@@ -58,6 +58,7 @@ export interface ChatMessage {
   reasoning?: string
   swipe_reasonings?: Record<number, string>
   images?: ImageAsset[]
+  bookmarked?: boolean
   mes?: string
   name?: string
   is_user?: boolean
@@ -302,7 +303,9 @@ export interface WorldInfoEntry {
   scanDepth?: number | null
   ignoreBudget?: boolean
   order?: number
-  position?: number
+  position?: number | string
+  case_sensitive?: boolean
+  extensions?: Record<string, unknown>
   [key: string]: unknown
 }
 

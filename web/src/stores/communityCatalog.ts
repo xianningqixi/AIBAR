@@ -61,7 +61,7 @@ export const useCommunityCatalogStore = defineStore('communityCatalog', () => {
   async function loadTags() {
     const requestId = ++tagSequence
     try {
-      const result = await listCommunityWorkTags(type.value)
+      const result = await listCommunityWorkTags(type.value, { limit: 200 })
       if (requestId !== tagSequence) return
       availableTags.value = result.tags
       if (activeTag.value && !result.tags.some(item => item.tag === activeTag.value)) activeTag.value = ''

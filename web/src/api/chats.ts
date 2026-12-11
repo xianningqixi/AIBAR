@@ -179,6 +179,10 @@ function mapServerMessage(m: ServerChatMessage): ChatMessage {
     : typeof extraRecord?.reasoning === 'string'
       ? extraRecord.reasoning
       : undefined
+  const bookmarked = aibarRecord?.bookmarked === true
+  const rest: Record<string, unknown> = { ...m }
+  delete rest.mes
+  delete rest.swipes
   return {
     role: isSystem ? 'system' : isUser ? 'user' : 'assistant',
     content: m.mes || '',
@@ -188,7 +192,8 @@ function mapServerMessage(m: ServerChatMessage): ChatMessage {
     name: m.name,
     images,
     ...(reasoning ? { reasoning } : {}),
-    serverData: { ...m },
+    ...(bookmarked ? { bookmarked: true } : {}),
+    serverData: rest,
   }
 }
 
@@ -212,6 +217,8 @@ function mapClientMessage(m: ChatMessage, chName: string): Record<string, unknow
   }
   if (m.reasoning) nextAibar.reasoning = m.reasoning
   else delete nextAibar.reasoning
+  if (m.bookmarked) nextAibar.bookmarked = true
+  else delete nextAibar.bookmarked
   return {
     ...original,
     name: m.name || (isUser ? 'User' : chName || 'Character'),

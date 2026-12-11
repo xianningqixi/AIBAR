@@ -2,6 +2,7 @@ import { saveChat } from '@/api/chats'
 import { setCharacterChat } from '@/api/characters'
 import type { Character, ChatMessage, ChatPersonaSnapshot, StoryCard } from '@/api/types'
 import { normalizeText } from './format'
+import { characterGreetings } from './storyFromCharacter'
 
 export interface CharacterChatStartOptions {
   greeting?: string
@@ -19,6 +20,17 @@ function personaSnapshot(persona?: ChatPersonaSnapshot): ChatPersonaSnapshot | u
     name: persona.name.trim() || 'User',
     description: persona.description.trim(),
   }
+}
+
+function renderGreetingPlaceholders(
+  raw: string,
+  characterName: string,
+  playerName: string,
+): string {
+  return raw
+    .replace(/\{\{char\}\}/gi, characterName || '角色')
+    .replace(/\{\{user\}\}/gi, playerName || 'User')
+    .trim()
 }
 
 function safeFileBase(value: string, fallback: string): string {
@@ -91,10 +103,49 @@ export async function createChatFromCharacter(
 ): Promise<string> {
   const now = new Date().toISOString()
   const fileName = createCharacterChatName(character)
-  const greeting = (options.greeting ?? character.data?.first_mes ?? '').trim()
+  const frozenPersona = personaSnapshot(options.persona)
+  const playerName = frozenPersona?.name || 'User'
+
+  const allRawGreetings = characterGreetings(character)
+  const allRenderedGreetings = allRawGreetings
+    .map((g) => renderGreetingPlaceholders(g, character.name, playerName))
+    .filter(Boolean)
+
+  const requestedIdx = Number.isInteger(options.greetingIndex) ? Number(options.greetingIndex) : 0
+  const selectedIndex = allRenderedGreetings.length > 0
+    ? Math.min(Math.max(0, requestedIdx), allRenderedGreetings.length - 1)
+    : 0
+
+  const explicitGreeting = options.greeting !== undefined
+    ? renderGreetingPlaceholders(options.greeting, character.name, playerName)
+    : undefined
+
+  const greeting = (
+    explicitGreeting
+    ?? allRenderedGreetings[selectedIndex]
+    ?? renderGreetingPlaceholders(character.data?.first_mes ?? '', character.name, playerName)
+  ).trim()
+
+  if (greeting && allRenderedGreetings.length > 1 && allRenderedGreetings[selectedIndex] !== greeting) {
+    allRenderedGreetings[selectedIndex] = greeting
+  }
+
   const messages: ChatMessage[] = greeting
-    ? [{ role: 'assistant', content: greeting, date: now }]
+    ? [
+        {
+          role: 'assistant',
+          content: greeting,
+          date: now,
+          ...(allRenderedGreetings.length > 1
+            ? {
+                swipes: allRenderedGreetings,
+                swipe_id: selectedIndex,
+              }
+            : {}),
+        },
+      ]
     : []
+
   await saveChat(character.name, fileName, character.avatar, messages, {
     simple_ui: true,
     aibar: {
@@ -102,7 +153,7 @@ export async function createChatFromCharacter(
       profileId: options.profileId || '',
       world: options.world || '',
       mods: options.modIds || [],
-      persona: personaSnapshot(options.persona),
+      persona: frozenPersona,
       greetingIndex: Number.isInteger(options.greetingIndex) ? options.greetingIndex : 0,
       createdAt: now,
     },

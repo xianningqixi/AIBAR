@@ -1,4 +1,4 @@
-import type { Character, ModelProfile } from '@/api/types'
+import type { Character, ModelProfile, WorldInfoEntry } from '@/api/types'
 import { buildChatCompletionPayload } from './buildPayload'
 import { parseJsonObject } from './llmJson'
 
@@ -35,6 +35,21 @@ export interface DraftQuestion {
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
+}
+
+function asMultilineStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item): item is string => typeof item === 'string')
+      .filter((item) => item.trim().length > 0)
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value
+      .split('\n')
+      .map((item) => item.trim())
+      .filter(Boolean)
+  }
+  return []
 }
 
 function asStringArray(value: unknown): string[] {
@@ -157,7 +172,7 @@ export function parseCharacterDraft(text: string): CharacterDraft {
     tags: asStringArray(raw.tags),
     system_prompt: asString(raw.system_prompt),
     post_history_instructions: asString(raw.post_history_instructions),
-    alternate_greetings: asStringArray(raw.alternate_greetings),
+    alternate_greetings: asMultilineStringArray(raw.alternate_greetings),
   }
 }
 
@@ -238,4 +253,143 @@ export function parseStoryDraft(text: string): StoryDraft {
     systemAppend: asString(raw.systemAppend),
     tags: asStringArray(raw.tags),
   }
+}
+
+export type EditableCharacterFieldKey =
+  | 'ch_name'
+  | 'description'
+  | 'personality'
+  | 'scenario'
+  | 'first_mes'
+  | 'mes_example'
+  | 'creator_notes'
+  | 'tags'
+  | 'system_prompt'
+  | 'post_history_instructions'
+  | 'alternate_greetings'
+
+export interface CharacterAiEditProposal {
+  summary: string
+  changes: Partial<{
+    ch_name: string
+    description: string
+    personality: string
+    scenario: string
+    first_mes: string
+    mes_example: string
+    creator_notes: string
+    tags: string[]
+    system_prompt: string
+    post_history_instructions: string
+    alternate_greetings: string[]
+  }>
+}
+
+export function buildCharacterAiEditPayload(
+  profile: ModelProfile,
+  instruction: string,
+  currentForm: Record<string, unknown>,
+): Record<string, unknown> {
+  const systemPrompt = [
+    '你是 AIBAR 的专业角色卡精修助手。用户正在编辑一张已有角色卡，并提出了自然语言修改要求。',
+    '请只修改受用户指令影响的字段；不需要改动的字段千万不要出现在 changes 对象中！',
+    '如果用户要求“新增备用开场白”，请在现有 alternate_greetings 数组基础上追加完整的新开场白（保留原有的备用开场白元素与段落换行）。',
+    '只返回一个 JSON 对象，不要 Markdown 围栏，不要额外解释。',
+    'JSON schema: {"summary":"一句话说明改了哪些地方","changes":{"description":"...","personality":"...","first_mes":"...","alternate_greetings":["..."]}}',
+    'changes 允许包含的键：ch_name, description, personality, scenario, first_mes, mes_example, creator_notes, tags (字符串数组), system_prompt, post_history_instructions, alternate_greetings (字符串数组，每个元素是一段完整的备用开场白，内部可包含多段换行)。',
+  ].join('\n')
+  const userPrompt = [
+    `修改要求：${instruction.trim()}`,
+    '当前角色卡表单内容：',
+    JSON.stringify(currentForm, null, 2),
+  ].join('\n\n')
+  const payload = buildDraftPayload(profile, systemPrompt, userPrompt)
+  payload.aibar_purpose = 'draft'
+  return payload
+}
+
+export function parseCharacterAiEditProposal(text: string): CharacterAiEditProposal {
+  const raw = parseJsonObject<Record<string, unknown>>(text)
+  const rawChanges = raw.changes && typeof raw.changes === 'object' && !Array.isArray(raw.changes)
+    ? (raw.changes as Record<string, unknown>)
+    : raw
+
+  const changes: CharacterAiEditProposal['changes'] = {}
+  const stringKeys = [
+    'ch_name',
+    'description',
+    'personality',
+    'scenario',
+    'first_mes',
+    'mes_example',
+    'creator_notes',
+    'system_prompt',
+    'post_history_instructions',
+  ] as const
+
+  for (const key of stringKeys) {
+    if (typeof rawChanges[key] === 'string' && (rawChanges[key] as string).trim()) {
+      changes[key] = (rawChanges[key] as string).trim()
+    }
+  }
+  if (rawChanges.tags !== undefined) {
+    const parsedTags = asStringArray(rawChanges.tags)
+    if (parsedTags.length) changes.tags = parsedTags
+  }
+  if (rawChanges.alternate_greetings !== undefined) {
+    const greetings = asMultilineStringArray(rawChanges.alternate_greetings)
+    if (greetings.length) changes.alternate_greetings = greetings
+  }
+
+  return {
+    summary: asString(raw.summary) || '已根据指令生成字段修改建议',
+    changes,
+  }
+}
+
+export function buildWorldbookExtractPayload(
+  profile: ModelProfile,
+  sourceText: string,
+  worldName = '',
+): Record<string, unknown> {
+  const systemPrompt = [
+    '你是 AIBAR 的世界书（World Info / Lorebook）结构化提取专家。',
+    '请从用户粘贴的小说片段、背景设定或规则文本中，提炼出原子化的世界书条目。',
+    '全局世界基调、核心法则可设为 constant: true（不超过 2 条）；具体地点、组织、人物关系、专有名词、道具或暗线设为 constant: false，并提炼 2 到 5 个高命中率的触发关键词 key。',
+    '只返回一个 JSON 对象，不要 Markdown，不要解释。',
+    'JSON schema: {"entries":[{"comment":"条目标题","key":["关键词1","别名2"],"content":"清晰完整的设定正文","constant":false,"order":100}]}',
+  ].join('\n')
+  const userPrompt = [
+    worldName ? `目标世界书：${worldName}` : '',
+    '待提取原始文本：',
+    sourceText.trim().slice(0, 16_000),
+  ].filter(Boolean).join('\n\n')
+  const payload = buildDraftPayload(profile, systemPrompt, userPrompt)
+  payload.aibar_purpose = 'draft'
+  return payload
+}
+
+export function parseExtractedWorldEntries(text: string): WorldInfoEntry[] {
+  const raw = parseJsonObject<{ entries?: unknown }>(text)
+  const list = Array.isArray(raw.entries) ? raw.entries : []
+  const result: WorldInfoEntry[] = []
+  for (const item of list) {
+    const rec = item && typeof item === 'object' ? (item as Record<string, unknown>) : {}
+    const content = asString(rec.content)
+    if (!content) continue
+    const constant = rec.constant === true
+    const keys = asStringArray(rec.key ?? rec.keys)
+    const comment = asString(rec.comment ?? rec.title) || keys[0] || (constant ? '全局基调' : '设定条目')
+    const order = typeof rec.order === 'number' && Number.isFinite(rec.order) ? rec.order : 100
+    result.push({
+      key: constant ? keys : (keys.length ? keys : [comment]),
+      keysecondary: [],
+      comment,
+      content,
+      constant,
+      disable: false,
+      order,
+    })
+  }
+  return result
 }

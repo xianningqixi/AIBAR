@@ -5,9 +5,12 @@ import MessageBubble from './MessageBubble.vue'
 import AppSpinner from '../ui/AppSpinner.vue'
 import { useMarkdown } from '@/composables/useMarkdown'
 
-// streaming prop 由页面层节流后传入（150ms），这里不再看到逐 token 的更新
+const WINDOW_BATCH = 60
+
+// streaming prop 由页面层节流后传入，这里不再看到逐 token 的更新
 const props = defineProps<{
   messages: ChatMessage[]
+  chatKey?: string
   loading?: boolean
   streaming?: string
   streamingReasoning?: string
@@ -20,6 +23,27 @@ const props = defineProps<{
 }>()
 
 const { render } = useMarkdown()
+
+const visibleCount = ref(WINDOW_BATCH)
+const highlightedIndex = ref<number | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(
+  () => props.chatKey,
+  () => {
+    visibleCount.value = WINDOW_BATCH
+    highlightedIndex.value = null
+  },
+)
+
+const startIndex = computed(() => Math.max(0, props.messages.length - visibleCount.value))
+const hiddenCount = computed(() => startIndex.value)
+const windowedMessages = computed(() =>
+  props.messages.slice(startIndex.value).map((msg, offset) => ({
+    msg,
+    realIndex: startIndex.value + offset,
+  })),
+)
 
 const throttledStreaming = computed(() => props.streaming || '')
 const throttledReasoning = computed(() => props.streamingReasoning || '')
@@ -57,14 +81,18 @@ defineEmits<{
   edit: [index: number, content: string]
   delete: [index: number]
   regenerate: []
+  guidedRewrite: [index: number]
   continue: []
   swipe: [index: number, direction: -1 | 1]
   generateImage: [index: number]
+  branch: [index: number]
+  toggleBookmark: [index: number]
 }>()
 
 const container = ref<HTMLElement>()
 const atBottom = ref(true)
 let lastTouchY = 0
+let expandingHistory = false
 
 const THRESHOLD = 120
 
@@ -95,15 +123,63 @@ function onTouchMove(e: TouchEvent) {
 function scrollToBottom(smooth = false) {
   const el = container.value
   if (!el) return
-  const allowMotion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const allowMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
   el.scrollTo({ top: el.scrollHeight, behavior: smooth && allowMotion ? 'smooth' : 'auto' })
   atBottom.value = true
 }
 
+async function loadEarlierMessages(step = WINDOW_BATCH) {
+  const el = container.value
+  const prevScrollHeight = el?.scrollHeight ?? 0
+  const prevScrollTop = el?.scrollTop ?? 0
+  expandingHistory = true
+  atBottom.value = false
+  visibleCount.value = Math.min(props.messages.length, visibleCount.value + step)
+  await nextTick()
+  if (el) {
+    el.scrollTop = prevScrollTop + (el.scrollHeight - prevScrollHeight)
+  }
+  expandingHistory = false
+}
+
+async function scrollToMessage(targetIndex: number) {
+  if (targetIndex < 0 || targetIndex >= props.messages.length) return
+  if (targetIndex < startIndex.value) {
+    expandingHistory = true
+    visibleCount.value = Math.min(
+      props.messages.length,
+      Math.max(visibleCount.value, props.messages.length - targetIndex + 6),
+    )
+    await nextTick()
+    expandingHistory = false
+  }
+  const el = container.value?.querySelector(`[data-message-index="${targetIndex}"]`) as HTMLElement | null
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    highlightedIndex.value = targetIndex
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      highlightedIndex.value = null
+    }, 2200)
+  }
+}
+
+defineExpose({
+  scrollToMessage,
+  scrollToBottom,
+})
+
 // 自己发送时跟随；收到回复时尊重用户正在向上阅读的位置。
 watch(
   () => props.messages.length,
-  async () => {
+  async (nextLen, prevLen) => {
+    if (expandingHistory) return
+    if (typeof prevLen === 'number' && nextLen > prevLen && visibleCount.value < nextLen && startIndex.value > 0) {
+      // 保持已展开的视窗不因新发一条消息而把顶部刚刚在读的气泡挤出视窗
+      visibleCount.value += nextLen - prevLen
+    }
     const shouldFollow = atBottom.value || props.messages[props.messages.length - 1]?.role === 'user'
     await nextTick()
     if (shouldFollow) scrollToBottom()
@@ -181,32 +257,45 @@ onMounted(() => nextTick(() => scrollToBottom()))
       <template v-else>
         <!-- 消息列的左右留白只在这里给一次，气泡自身不再带 px -->
         <div class="mx-auto max-w-4xl px-0">
-          <!-- 事件处理器不引用循环变量（气泡自带 index），编译器才能缓存它们，
-               避免流式期间每个 tick 强制 patch 所有气泡 -->
+          <div v-if="hiddenCount > 0" class="mb-4 flex justify-center">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-4 py-1.5 text-xs font-medium text-ink-secondary shadow-sm transition-colors hover:border-brand-500/40 hover:text-brand-300"
+              @click="loadEarlierMessages()"
+            >
+              加载更早的对话（剩余 {{ hiddenCount }} 条）
+            </button>
+          </div>
+
           <div
-            v-for="(msg, idx) in messages"
-            :key="messageKeys[idx]"
-            class="first:pt-2 last:pb-2"
+            v-for="item in windowedMessages"
+            :key="messageKeys[item.realIndex]"
+            :data-message-index="item.realIndex"
+            class="first:pt-2 last:pb-2 rounded-2xl transition-colors duration-300"
+            :class="highlightedIndex === item.realIndex ? 'bg-brand-500/10 ring-1 ring-brand-500/40 px-2 -mx-2' : ''"
           >
             <MessageBubble
-              :message="msg"
-              :index="idx"
-              :is-continuation="idx > 0 && messages[idx - 1].role === msg.role"
+              :message="item.msg"
+              :index="item.realIndex"
+              :is-continuation="item.realIndex > 0 && messages[item.realIndex - 1].role === item.msg.role"
               :show-actions="true"
-              :is-last-assistant="idx === lastAssistantIndex"
-              :is-trailing-user="idx === messages.length - 1 && msg.role === 'user'"
+              :is-last-assistant="item.realIndex === lastAssistantIndex"
+              :is-trailing-user="item.realIndex === messages.length - 1 && item.msg.role === 'user'"
               :character-avatar="characterAvatar"
               :character-name="characterName"
               :media-actions="mediaActions"
               :image-actions="imageActions"
               :actions-locked="isStreaming"
-              :animate="idx === messages.length - 1"
+              :animate="item.realIndex === messages.length - 1"
               @edit="(msgIdx: number, content: string) => $emit('edit', msgIdx, content)"
               @delete="(msgIdx: number) => $emit('delete', msgIdx)"
               @regenerate="$emit('regenerate')"
+              @guided-rewrite="(msgIdx: number) => $emit('guidedRewrite', msgIdx)"
               @continue="$emit('continue')"
               @swipe="(msgIdx: number, dir: -1 | 1) => $emit('swipe', msgIdx, dir)"
               @generate-image="(msgIdx: number) => $emit('generateImage', msgIdx)"
+              @branch="(msgIdx: number) => $emit('branch', msgIdx)"
+              @toggle-bookmark="(msgIdx: number) => $emit('toggleBookmark', msgIdx)"
             />
           </div>
 

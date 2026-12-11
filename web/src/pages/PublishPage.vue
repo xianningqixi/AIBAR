@@ -15,6 +15,7 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppSegmentedControl from '@/components/ui/AppSegmentedControl.vue'
+import CharacterPicker from '@/components/ui/CharacterPicker.vue'
 import { getApiErrorMessage } from '@/api/client'
 import { parseTags } from '@/lib/format'
 
@@ -188,7 +189,14 @@ onMounted(load)
               />
             </AppFormField>
             <AppFormField :label="form.sourceType === 'mod' ? '私人提示词' : '私人作品'" required>
-              <AppSelect v-model="form.sourceId" :disabled="loading">
+              <CharacterPicker
+                v-if="form.sourceType === 'character'"
+                v-model="form.sourceId"
+                :characters="chars.characters"
+                :disabled="loading"
+                placeholder="搜索并选择要发布的角色卡…"
+              />
+              <AppSelect v-else v-model="form.sourceId" :disabled="loading">
                 <option value="">请选择</option>
                 <option v-for="item in sourceOptions" :key="item.id" :value="item.id">{{ item.title }}</option>
               </AppSelect>
